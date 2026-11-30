@@ -3,6 +3,7 @@
 % Optional inputs: 1. actual image/physical size [y, x, z] in the same physical units
 %                  2. colormap (string) - choose from Matlab's options
 %                  3. MIP window size
+%                  4. Colormap limits (2 element vector)
 
 % e.g., generateTiffStack_multi(volumeData, [8.8, 8.8, 8], 'hot', 10)
 

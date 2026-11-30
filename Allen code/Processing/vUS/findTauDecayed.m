@@ -19,7 +19,10 @@
 %                  fast to be reasonable: true if voxel is good, false is
 %                  voxel is bad.
 
-function [tau_decayed_ind, voxel_quality] = findTauDecayed(g1, tau, tau1_ind, absolute_tau_ss_cutoff_s, too_fast_decay_s)
+function [tau_decayed_ind, voxel_quality] = findTauDecayed(g1, tau, tau1_ind, absolute_tau_ss_cutoff_s, too_fast_decay_s, varargin)
+    if nargin > 5 % Optional input of PP, for testing
+        PP = varargin{1};
+    end
     
     % Check input
     if size(g1, 2) == 1

@@ -304,7 +304,7 @@ if iscell(g1)
     end
 else
     % Axial component of the blood flow's group velocity -- v_zgp
-        [Vz0, tau_V] = findVzPhaseDiff(stackData(g1, PP), PP); % v_zgp [m/s]
+        [Vz0, tau_V, flat_g1_mask] = findVzPhaseDiff(stackData(g1, PP), PP); % v_zgp [m/s]
         % figure; imagesc(squeeze(max(unstackData(Vz0, PP), [], 1))'); colormap(VzCmap); axis equal; colorbar; clim([-30e-3, 30e-3])
         % volumeViewer(abs(unstackData(Vz0, PP)))
     
@@ -328,10 +328,10 @@ else
         % volumeViewer(unstackData(voxel_quality, PP))
     
         % Another mask
-        temp_g1_tau1_mask = squeeze(abs(g1_exp(:, t1i))) > 0.3; % Note: this does not account for the static component
+        temp_g1_tau1_mask = squeeze(abs(g1_exp(:, t1i))) > 0.2; % Note: this does not account for the static component
         % volumeViewer(unstackData(temp_g1_tau1_mask, PP))
     
-        temp_g1_tau2_mask = squeeze(abs(g1_exp(:, t1i + 1))) > 0.2; % Note: this does not account for the static component
+        temp_g1_tau2_mask = squeeze(abs(g1_exp(:, t1i + 1))) > 0.1; % Note: this does not account for the static component
         % volumeViewer(unstackData(temp_g1_tau2_mask, PP))
     
         tempMask = and(temp_g1_tau1_mask, temp_g1_tau2_mask);
@@ -349,12 +349,14 @@ else
         % maskToUse = overall_mask_stacked; 
         % maskToUse = and(vesselAngleMask, stackData(temp_g1_tau1_mask, PP));
         % maskToUse = and(voxel_quality, tempMask);
-        maskToUse = or(voxel_quality, tempMask); %
+        % maskToUse = or(voxel_quality, tempMask); %
         % maskToUse = voxel_quality;
         % maskToUse = vesselMask;
-        % volumeViewer(unstackData(maskToUse, PP))
         % maskToUse = true(vs);
-    
+        maskToUse = voxel_quality & tempMask & ~flat_g1_mask;
+
+        % volumeViewer(double(unstackData(maskToUse, PP)))
+
         maskToUseTrueInds = find(maskToUse).'; % indices where maskTouse is true
         
         % ---- Use batched solver ---- %
@@ -424,7 +426,8 @@ fit_sfa = createStruct(fit_SG, fit_RCA, fit_C, fpn_SG, fpn_RCA, fpn_C, maskToUse
 % test_g1(maskToUseTrueInds, :) = temp_fitted_g1.';
 % test_g1_unstacked = unstackData(test_g1, PP);
 % % voxelTimeseriesGUI({g1{3}, test_g1_unstacked}, abs(test_g1_unstacked(:, :, :, 2)), 'ComplexMode', 'abs', 'Colormap', 'turbo')
-% voxelTimeseriesGUI({g1{3}, test_g1_unstacked},  fit_sfa.fit_RCA.v, 'ComplexMode', 'abs', 'Colormap', 'turbo')
+% % voxelTimeseriesGUI({g1{3}, test_g1_unstacked},  fit_sfa.fit_RCA.v, 'ComplexMode', 'abs', 'Colormap', 'turbo')
+% voxelTimeseriesGUI({g1, test_g1_unstacked},  fit_sfa.fit_RCA.v, 'ComplexMode', 'abs', 'Colormap', 'turbo', 'CLim', [0, 40e-3])
 
 % For testing: look at the fits for the averaged g1
 [temp_g1_model_SG_stacked, ~] = vUS_3D_quad_batchModel(fit_sfa.fit_SG.x .', tau, PP.k0, sigma_SG, s, w);

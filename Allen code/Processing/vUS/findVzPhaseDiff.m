@@ -69,7 +69,7 @@
 %        self-consistently as wavelength./(4*Vz0) (Eq. 16) so it can
 %        still be used anywhere tau_V is expected directly. Voxels with
 %        Vz0 == 0 get tau_V = Inf.
-function [Vz0, tau_V] = findVzPhaseDiff(g1_stacked, PP, varargin)
+function [Vz0, tau_V, flat_g1_mask] = findVzPhaseDiff(g1_stacked, PP, varargin)
     
     if nargin > 2
         DC = varargin{1}; % Optional input for the static/DC component
@@ -104,4 +104,7 @@ function [Vz0, tau_V] = findVzPhaseDiff(g1_stacked, PP, varargin)
 
     tau_V = lambda0 ./ (4 * abs(Vz0));
     tau_V(Vz0 == 0) = Inf;
+
+    % Output mask of voxels that have the weird flat complex g1 behavior
+    flat_g1_mask = prctile(abs(imag(g1_stacked)), 99, 2) < 0.1; % Flag voxels with a flat g1 (mostly unchanged in the imaginary axis)
 end
