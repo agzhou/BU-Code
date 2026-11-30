@@ -465,6 +465,9 @@ clearvars g1_exp_to_use temp_g1_model_SG_stacked temp_g1_model_RCA_stacked temp_
 save([PDpath, 'fit_sfa.mat'], 'fit_sfa')
 clearvars fit_SG fit_RCA fit_C
 
+%%
+error('Code is not complete - does not properly fit individual re-sliced LE chunks')
+
 %% Load and fit each individual superframe, with some parameters constrained by what the superframe average fit suggests
 % (NOT CELL VERSION)
 

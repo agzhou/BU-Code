@@ -45,7 +45,7 @@ end
 % fDim = length(size(g1)) - 1; % Frame dimension should be the second to last
 
 % Define functions for calculating tl-fUS parameters
-CBFS = @(tau_2, tau_1, g1_tau_2, g1_tau_1) 1./(sqrt(tau_2 ^2 - tau_1 ^2) * 1) .* sqrt(abs(log(abs(g1_tau_1) ./ abs(g1_tau_2))));
+CBFS = @(tau_2, tau_1, g1_tau_2, g1_tau_1) squeeze( 1./(sqrt(tau_2 ^2 - tau_1 ^2) * 1) .* sqrt(abs(log(abs(g1_tau_1) ./ abs(g1_tau_2)))) );
 % CBF = @(tau_2, tau_1, g1_tau_2, g1_tau_1) 1./sqrt(tau_2 ^2 - tau_1 ^2) .* sqrt(abs(abs(g1_tau_1) ./ abs(g1_tau_2)));
 CBV = @(tau_1, g1_tau_1) abs(squeeze(g1_tau_1)) ./ (1 - abs(squeeze(g1_tau_1)));
 

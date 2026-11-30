@@ -87,13 +87,15 @@ clearvars xshade yshade maxValue minValue
 
 % Get superframe center timestamps
 sfCenters = sfStarts + sfWidth / 2;
-nsf = length(sfCenters); % # of superframes
+% nsf = length(sfCenters); % # of superframes
 
 vs = [length(voxelRange{1}), length(voxelRange{2}), length(voxelRange{3})]; % Volume size [voxels]
 num_voxels = prod(vs);
 % FOR NOW: assume the superframe rate is constant
 sfRate = 1/median(diff(sfStarts)); % Superframe rate [Hz]
-warning('Code currently assumes a constant superframe rate')
+chunkRate = sfRate * (P.numFramesPerBuffer / sliceLen); % Re-sliced chunk rate [Hz]
+numChunks = numBlocks * blockSize * (P.numFramesPerBuffer / sliceLen); % Number of re-sliced chunks
+warning('Code currently assumes a constant chunk rate')
 
 %% Create a struct for all the relevant timing parameters and save
 TD = createStruct(RFTT, sfStarts); % Processing Parameters ======> adjust as needed
@@ -104,11 +106,22 @@ if ~exist('TDsavepath', 'var')
 end
 save([TDsavepath, 'TD.mat'], 'TD')
 
-% Adjust file numbers if needed
+%% Define blocks to use
+warning('need to find some way to record the # of blocks used')
+blocksToUse = 1:numBlocks;
+blockFilenames = {};
 if isfield(P, 'fsFileName') % If FastSave was used, indices start from 0
-    filenumsToUse = 0:RFcount-1;
+    fileOffset = 0;
 else
-    filenumsToUse = 1:RFcount; % Otherwise, indices start from 1
+    fileOffset = 1;
+end
+for bi = 1:length(blocksToUse)
+    blockNum = blocksToUse(bi);
+
+    blockStartFile = (blockNum-1)*blockSize + fileOffset;
+    blockEndFile = blockStartFile + blockSize - 1;
+    blockFilenames_fUSdata{bi} = sprintf('fUSdata-block-%d-%d.mat', blockStartFile, blockEndFile);
+    blockFilenames_tlfUSdata{bi} = sprintf('tlfUSdata-block-%d-%d.mat', blockStartFile, blockEndFile);
 end
 
 %% Calculate vUS (g1 fits) for each pre-computed g1 file
@@ -118,131 +131,139 @@ end
 % (NON-CELL VERSION)
 fDim = 4;
 
-PDIallSF = [];
-for fi = filenumsToUse
+PDIT = [];
+CBVT = [];
+for bi = 1:length(blocksToUse)
 
-    disp(fi)
-    load([PDpath, 'fUSdata-', num2str(fi)], 'PDI')
+    disp("Loading block " + num2str(blocksToUse(bi)))
+    load([PDpath, blockFilenames_fUSdata{bi}], 'PDI')
+    load([tlfUSpath, blockFilenames_tlfUSdata{bi}], 'CBVi')
 
-    PDIallSF = cat(fDim, PDIallSF, PDI);
+    PDIT = cat(fDim, PDIT, PDI);
+    CBVT = cat(fDim, CBVT, squeeze(CBVi));
     % CDIallSF{j} = cat(fDim, CDIallSF{j}, CDI{j});
 end
-% Average PDI and CDI across superframes
-PDIA = mean(PDIallSF, fDim);
+% Average PDI and CDI across chunks
+PDIA = mean(PDIT, fDim);
     % CDIA{j} = mean(CDIallSF{j}, fDim);
 
-% save([PDpath, 'PDIA_CDIA.mat'], "PDIA", "CDIA")
-voxelTimeseriesGUI(PDIallSF, PDIA.^0.5, 'Colormap', 'turbo')
-
-% Load v from vUS fits
-VallSF_SG = [];
-VallSF_RCA = [];
-CallSF_C = [];
-for fi = filenumsToUse
-
-    disp(fi)
-    load([FRpath, 'fit_results-', num2str(fi)], 'fit_SG', 'fit_RCA', 'fit_C')
-
-    VallSF_SG = cat(fDim, VallSF_SG, fit_SG.v);
-    VallSF_RCA = cat(fDim, VallSF_RCA, fit_RCA.v);
-    CallSF_C = cat(fDim, CallSF_C, fit_C.C);
-
-end
-
-voxelTimeseriesGUI(VallSF_RCA, mean(VallSF_RCA, fDim), 'Colormap', 'turbo')
-
-% Load proxies from tl-fUS fits
-CBViallSF = [];
-% CBFSiallSF = cell(3, 1);
-for fi = filenumsToUse
-
-    disp(fi)
-    load([PDpath, 'tlfUSdata-', num2str(fi)], 'CBVi', 'CBFSi')
-
-    CBViallSF = cat(fDim, CBViallSF, CBVi);
-    % CBFSiallSF{j} = cat(fDim, CBFSiallSF{j}, CBFSi{j});
-end
-voxelTimeseriesGUI({(PDIallSF - mean(PDIallSF, fDim)) ./ max(PDIallSF - mean(PDIallSF, fDim), [], fDim), CBViallSF}, PDIA.^0.5, 'Colormap', 'turbo')
-
 % Average CBVi across superframes
-CBViA = mean(CBViallSF, fDim);
+CBVA = mean(CBVT, fDim);
 
-%% Go through pre-computed data files (for all superframes in the experiment) and store
-% (CELL VERSION)
-fDim = 4;
-% For now, go through only PDI and CDI
-% trialsToUse = [1:10];
-% for trialInd = trialsToUse
+% save([PDpath, 'PDIA_CDIA.mat'], "PDIA", "CDIA")
+% voxelTimeseriesGUI(PDIT, PDIA.^0.5, 'Colormap', 'turbo')
+PDIT_zm = PDIT - mean(PDIT, fDim);
+CBVT_zm = CBVT - mean(CBVT, fDim);
+voxelTimeseriesGUI({PDIT_zm ./ max(PDIT_zm, [], fDim), CBVT_zm ./ max(CBVT_zm, [], fDim)}, CBVA, 'Colormap', 'turbo') % Compare PDI and CBV index timecourses
+clearvars PDIT_zm CBVT_zm
+
+% % Load v from vUS fits
+% VallSF_SG = [];
+% VallSF_RCA = [];
+% CallSF_C = [];
+% for fi = filenumsToUse
+% 
+%     disp(fi)
+%     load([FRpath, 'fit_results-', num2str(fi)], 'fit_SG', 'fit_RCA', 'fit_C')
+% 
+%     VallSF_SG = cat(fDim, VallSF_SG, fit_SG.v);
+%     VallSF_RCA = cat(fDim, VallSF_RCA, fit_RCA.v);
+%     CallSF_C = cat(fDim, CallSF_C, fit_C.C);
 % 
 % end
-PDIallSF = cell(3, 1);
-% CDIallSF = cell(3, 1);
-for fi = filenumsToUse
+% 
+% voxelTimeseriesGUI(VallSF_RCA, mean(VallSF_RCA, fDim), 'Colormap', 'turbo')
+% 
+% % Load proxies from tl-fUS fits
+% CBVT = [];
+% % CBFSiallSF = cell(3, 1);
+% for fi = filenumsToUse
+% 
+%     disp(fi)
+%     load([PDpath, 'tlfUSdata-', num2str(fi)], 'CBVi', 'CBFSi')
+% 
+%     CBVT = cat(fDim, CBVT, CBVi);
+%     % CBFSiallSF{j} = cat(fDim, CBFSiallSF{j}, CBFSi{j});
+% end
+% voxelTimeseriesGUI({(PDIT - mean(PDIT, fDim)) ./ max(PDIT - mean(PDIT, fDim), [], fDim), CBVT}, PDIA.^0.5, 'Colormap', 'turbo')
 
-    disp(fi)
-    load([PDpath, 'fUSdata-', num2str(fi)], 'PDI', 'CDI')
-    for j = 1:3
-        PDIallSF{j} = cat(fDim, PDIallSF{j}, PDI{j});
-        % CDIallSF{j} = cat(fDim, CDIallSF{j}, CDI{j});
-    end
-end
-% Average PDI and CDI across superframes
-PDIA = cell(3, 1);
-% CDIA = cell(3, 1);
-for j = 1:3
-    PDIA{j} = mean(PDIallSF{j}, fDim);
-    % CDIA{j} = mean(CDIallSF{j}, fDim);
-end
-% save([PDpath, 'PDIA_CDIA.mat'], "PDIA", "CDIA")
-voxelTimeseriesGUI(PDIallSF{3}, PDIA{3}.^0.5, 'Colormap', 'turbo')
 
-% Load v from vUS fits
-VallSF_SG = cell(3, 1);
-VallSF_RCA = cell(3, 1);
-CallSF_C = cell(3, 1);
-for fi = filenumsToUse
-
-    disp(fi)
-    load([FRpath, 'fit_results-', num2str(fi)], 'fit_SG', 'fit_RCA', 'fit_C')
-    % for j = 1:3
-    for j = 3
-        VallSF_SG{j} = cat(fDim, VallSF_SG{j}, fit_SG.v);
-        VallSF_RCA{j} = cat(fDim, VallSF_RCA{j}, fit_RCA.v);
-        CallSF_C{j} = cat(fDim, CallSF_C{j}, fit_C.C);
-    end
-end
-
-voxelTimeseriesGUI(VallSF_RCA{3}, mean(VallSF_RCA{3}, fDim), 'Colormap', 'turbo')
-
-% Load proxies from tl-fUS fits
-CBViallSF = cell(3, 1);
-% CBFSiallSF = cell(3, 1);
-for fi = filenumsToUse
-
-    disp(fi)
-    load([PDpath, 'tlfUSdata-', num2str(fi)], 'CBVi', 'CBFSi')
-    for j = 1:3
-        CBViallSF{j} = cat(fDim, CBViallSF{j}, CBVi{j});
-        % CBFSiallSF{j} = cat(fDim, CBFSiallSF{j}, CBFSi{j});
-    end
-end
-voxelTimeseriesGUI({(PDIallSF{3} - mean(PDIallSF{3}, fDim)) ./ max(PDIallSF{3} - mean(PDIallSF{3}, fDim), [], fDim), CBViallSF{3}}, PDIA{3}.^0.5, 'Colormap', 'turbo')
-
-% Average CBVi across superframes
-CBViA = cell(3, 1);
-% CDIA = cell(3, 1);
-for j = 1:3
-    CBViA{j} = mean(CBViallSF{j}, fDim);
-end
+% %% Go through pre-computed data files (for all superframes in the experiment) and store
+% % (CELL VERSION)
+% fDim = 4;
+% % For now, go through only PDI and CDI
+% % trialsToUse = [1:10];
+% % for trialInd = trialsToUse
+% % 
+% % end
+% PDIT = cell(3, 1);
+% % CDIallSF = cell(3, 1);
+% for fi = filenumsToUse
+% 
+%     disp(fi)
+%     load([PDpath, 'fUSdata-', num2str(fi)], 'PDI', 'CDI')
+%     for j = 1:3
+%         PDIT{j} = cat(fDim, PDIT{j}, PDI{j});
+%         % CDIallSF{j} = cat(fDim, CDIallSF{j}, CDI{j});
+%     end
+% end
+% % Average PDI and CDI across superframes
+% PDIA = cell(3, 1);
+% % CDIA = cell(3, 1);
+% for j = 1:3
+%     PDIA{j} = mean(PDIT{j}, fDim);
+%     % CDIA{j} = mean(CDIallSF{j}, fDim);
+% end
+% % save([PDpath, 'PDIA_CDIA.mat'], "PDIA", "CDIA")
+% voxelTimeseriesGUI(PDIT{3}, PDIA{3}.^0.5, 'Colormap', 'turbo')
+% 
+% % Load v from vUS fits
+% VallSF_SG = cell(3, 1);
+% VallSF_RCA = cell(3, 1);
+% CallSF_C = cell(3, 1);
+% for fi = filenumsToUse
+% 
+%     disp(fi)
+%     load([FRpath, 'fit_results-', num2str(fi)], 'fit_SG', 'fit_RCA', 'fit_C')
+%     % for j = 1:3
+%     for j = 3
+%         VallSF_SG{j} = cat(fDim, VallSF_SG{j}, fit_SG.v);
+%         VallSF_RCA{j} = cat(fDim, VallSF_RCA{j}, fit_RCA.v);
+%         CallSF_C{j} = cat(fDim, CallSF_C{j}, fit_C.C);
+%     end
+% end
+% 
+% voxelTimeseriesGUI(VallSF_RCA{3}, mean(VallSF_RCA{3}, fDim), 'Colormap', 'turbo')
+% 
+% % Load proxies from tl-fUS fits
+% CBVT = cell(3, 1);
+% % CBFSiallSF = cell(3, 1);
+% for fi = filenumsToUse
+% 
+%     disp(fi)
+%     load([PDpath, 'tlfUSdata-', num2str(fi)], 'CBVi', 'CBFSi')
+%     for j = 1:3
+%         CBVT{j} = cat(fDim, CBVT{j}, CBVi{j});
+%         % CBFSiallSF{j} = cat(fDim, CBFSiallSF{j}, CBFSi{j});
+%     end
+% end
+% voxelTimeseriesGUI({(PDIT{3} - mean(PDIT{3}, fDim)) ./ max(PDIT{3} - mean(PDIT{3}, fDim), [], fDim), CBVT{3}}, PDIA{3}.^0.5, 'Colormap', 'turbo')
+% 
+% % Average CBVi across superframes
+% CBVA = cell(3, 1);
+% % CDIA = cell(3, 1);
+% for j = 1:3
+%     CBVA{j} = mean(CBVT{j}, fDim);
+% end
 
 %% Smoothing test
-PDIallSF_orig = PDIallSF;
-% gk = [2, 2, 4]; % 3D Gaussian smoothing kernel
-gk = [1, 1, 2];
-for sfi = 1:size(PDIallSF{3}, fDim)
-    PDIallSF{3}(:, :, :, sfi) = imgaussfilt3(PDIallSF_orig{3}(:, :, :, sfi), gk);
-
-end
+% PDIallSF_orig = PDIT;
+% % gk = [2, 2, 4]; % 3D Gaussian smoothing kernel
+% gk = [1, 1, 2];
+% for sfi = 1:size(PDIT{3}, fDim)
+%     PDIT{3}(:, :, :, sfi) = imgaussfilt3(PDIallSF_orig{3}(:, :, :, sfi), gk);
+% 
+% end
 
 %% Resample the data onto a uniform time grid, so we can FFT
 % rr = 10; % Resampling rate [Hz]
@@ -252,46 +273,40 @@ end
 % % CDIrs = permute(interp1(sfCenters, permute(abs(CDIallSF{3}), [4, 1, 2, 3]), stimTimestamps(1):1/rr:stimTimestamps(end), "linear", "extrap"), [2, 3, 4, 1]);
 
 %% Wavelet transform --> scalogram
-fb = cwtfilterbank('SignalLength', nsf, 'SamplingFrequency', sfRate, 'Wavelet', 'amor', 'Boundary', 'reflection'); % , 'TimeBandwidth', 20
+% fb = cwtfilterbank('SignalLength', numChunks, 'SamplingFrequency', chunkRate, 'Wavelet', 'amor', 'Boundary', 'reflection'); % , 'TimeBandwidth', 20
+% 
+% % test = cwt(squeeze(PDIallSF{3}(40, 40, 40, :)), 'amor', chunkRate);
+% % [test, faxis] = cwt(squeeze(PDIallSF{3}(40, 40, 40, :)), 'FilterBank', fb);
+% 
+% if iscell(PDIT)
+%     PDIallSF_stacked = single(reshape(PDIT{3}, [num_voxels, numChunks]));
+% else
+%     PDIallSF_stacked = single(reshape(PDIT, [num_voxels, numChunks]));
+% end
+% [~, faxis] = cwt(squeeze(PDIallSF_stacked(1, :)), 'FilterBank', fb); num_freqs = length(faxis);
+% % num_freqs = 48; warning('hard coded num_freqs')
+% 
+% 
+% PDI_scalogram = zeros([num_voxels, num_freqs, numChunks], 'single');
+% tic
+% for vi = 1:num_voxels
+% % for vi = 1:1
+%     PDI_scalogram(vi, :, :) = cwt(squeeze(PDIallSF_stacked(vi, :)), 'FilterBank', fb);
+% end
+% toc
 
-% test = cwt(squeeze(PDIallSF{3}(40, 40, 40, :)), 'amor', sfRate);
-% [test, faxis] = cwt(squeeze(PDIallSF{3}(40, 40, 40, :)), 'FilterBank', fb);
-
-if iscell(PDIallSF)
-    PDIallSF_stacked = single(reshape(PDIallSF{3}, [num_voxels, nsf]));
-else
-    PDIallSF_stacked = single(reshape(PDIallSF, [num_voxels, nsf]));
-end
-[~, faxis] = cwt(squeeze(PDIallSF_stacked(1, :)), 'FilterBank', fb); num_freqs = length(faxis);
-% num_freqs = 48; warning('hard coded num_freqs')
-
-
-PDI_scalogram = zeros([num_voxels, num_freqs, nsf], 'single');
-tic
-for vi = 1:num_voxels
-% for vi = 1:1
-    PDI_scalogram(vi, :, :) = cwt(squeeze(PDIallSF_stacked(vi, :)), 'FilterBank', fb);
-end
-toc
-
-%% Accelerated scalogram code?
-% fb = cwtfilterbank('SignalLength', nsf, 'SamplingFrequency', sfRate, 'Wavelet', 'amor', 'Boundary', 'reflection');
+%% Accelerated scalogram code - PDI
+% fb = cwtfilterbank('SignalLength', numChunks, 'SamplingFrequency', chunkRate, 'Wavelet', 'amor', 'Boundary', 'reflection');
 %   Optional, big speedup + memory saving if you only care about the LFO band:
 %   ..., 'FrequencyLimits', [fLow fHigh])
 fLow = 0.01;
 fHigh = 0.4;
-fb = cwtfilterbank('SignalLength', nsf, 'SamplingFrequency', sfRate, 'Wavelet', 'amor', 'Boundary', 'reflection', 'FrequencyLimits', [fLow, fHigh]);
+fb = cwtfilterbank('SignalLength', numChunks, 'SamplingFrequency', chunkRate, 'Wavelet', 'amor', 'Boundary', 'reflection', 'FrequencyLimits', [fLow, fHigh]);
 
 
 cwtOutput = "abs";     % "complex" (phase kept) | "abs" | "abs2"; abs is ~2x faster and half the memory
 useGPU    = gpuDeviceCount > 0;
 chunkSize = 5000;      % voxels per batch; lower this if the GPU/RAM runs out
-
-if iscell(PDIallSF)
-    PDIallSF_stacked = single(reshape(PDIallSF{3}, [num_voxels, nsf])).'; % [time x voxels], time down the columns
-else
-    PDIallSF_stacked = single(reshape(PDIallSF, [num_voxels, nsf])).';
-end
 
 SP = cwtPrepare(fb, 'single');                                      % filters pulled out once (self-checks against cwt)
 faxis = SP.faxis; num_freqs = numel(faxis);
@@ -300,14 +315,20 @@ if useGPU, SP.psiT = gpuArray(SP.psiT); end
 voxelsToRun = 1:num_voxels;           % e.g. replace with find(brainMask(:)) to skip voxels outside the brain
 if cwtOutput == "complex", outCls = complex(zeros(1, 'single')); else, outCls = zeros(1, 'single'); end
 
+if iscell(PDIT)
+    PDIT_stacked = single(reshape(PDIT{3}, [num_voxels, numChunks])).'; % [time x voxels], time down the columns
+else
+    PDIT_stacked = single(reshape(PDIT, [num_voxels, numChunks])).';
+end
+
 % Allocate the final array directly in [voxel x time x freq] order (voxels not in voxelsToRun stay 0).
 % NOTE: if the old per-voxel loop above was run, its PDI_scalogram is still in memory: this line briefly
 % needs both. Run `clearvars PDI_scalogram` first if RAM is tight (and you don't need it for comparison).
-PDI_scalogram = zeros(num_voxels, nsf, num_freqs, 'like', outCls);
+PDI_scalogram = zeros(num_voxels, numChunks, num_freqs, 'like', outCls);
 
 for s = 1:chunkSize:numel(voxelsToRun)
     ii = s:min(s+chunkSize-1, numel(voxelsToRun));
-    Xc = PDIallSF_stacked(:, voxelsToRun(ii));
+    Xc = PDIT_stacked(:, voxelsToRun(ii));
     if useGPU, Xc = gpuArray(Xc); end
     % cwtBatchedCore returns [time x voxel x freq]; permute just this chunk to [voxel x time x freq] and
     % write it straight into the final array, so a second full-size copy is never made
@@ -315,24 +336,67 @@ for s = 1:chunkSize:numel(voxelsToRun)
 end
 
 % Reshape to ny, nx, nz, nT, num_freqs (reshape is free: no copy)
-PDI_scalogram = reshape(PDI_scalogram, [vs, nsf, num_freqs]);
+PDI_scalogram = reshape(PDI_scalogram, [vs, numChunks, num_freqs]);
+
+%% Accelerated scalogram code - CBV index
+% fb = cwtfilterbank('SignalLength', numChunks, 'SamplingFrequency', chunkRate, 'Wavelet', 'amor', 'Boundary', 'reflection');
+%   Optional, big speedup + memory saving if you only care about the LFO band:
+%   ..., 'FrequencyLimits', [fLow fHigh])
+fLow = 0.01;
+fHigh = 0.4;
+fb = cwtfilterbank('SignalLength', numChunks, 'SamplingFrequency', chunkRate, 'Wavelet', 'amor', 'Boundary', 'reflection', 'FrequencyLimits', [fLow, fHigh]);
+
+
+cwtOutput = "abs";     % "complex" (phase kept) | "abs" | "abs2"; abs is ~2x faster and half the memory
+useGPU    = gpuDeviceCount > 0;
+chunkSize = 5000;      % voxels per batch; lower this if the GPU/RAM runs out
+
+SP = cwtPrepare(fb, 'single');                                      % filters pulled out once (self-checks against cwt)
+faxis = SP.faxis; num_freqs = numel(faxis);
+if useGPU, SP.psiT = gpuArray(SP.psiT); end
+
+voxelsToRun = 1:num_voxels;           % e.g. replace with find(brainMask(:)) to skip voxels outside the brain
+if cwtOutput == "complex", outCls = complex(zeros(1, 'single')); else, outCls = zeros(1, 'single'); end
+
+if iscell(CBVT)
+    CBVT_stacked = single(reshape(CBVT{3}, [num_voxels, numChunks])).'; % [time x voxels], time down the columns
+else
+    CBVT_stacked = single(reshape(CBVT, [num_voxels, numChunks])).';
+end
+
+% Allocate the final array directly in [voxel x time x freq] order (voxels not in voxelsToRun stay 0).
+% NOTE: if the old per-voxel loop above was run, its PDI_scalogram is still in memory: this line briefly
+% needs both. Run `clearvars PDI_scalogram` first if RAM is tight (and you don't need it for comparison).
+CBV_scalogram = zeros(num_voxels, numChunks, num_freqs, 'like', outCls);
+
+for s = 1:chunkSize:numel(voxelsToRun)
+    ii = s:min(s+chunkSize-1, numel(voxelsToRun));
+    Xc = CBVT_stacked(:, voxelsToRun(ii));
+    if useGPU, Xc = gpuArray(Xc); end
+    % cwtBatchedCore returns [time x voxel x freq]; permute just this chunk to [voxel x time x freq] and
+    % write it straight into the final array, so a second full-size copy is never made
+    CBV_scalogram(voxelsToRun(ii), :, :) = permute(gather(cwtBatchedCore(Xc, SP, cwtOutput)), [2 1 3]);
+end
+
+% Reshape to ny, nx, nz, nT, num_freqs (reshape is free: no copy)
+CBV_scalogram = reshape(CBV_scalogram, [vs, numChunks, num_freqs]);
 
 %% Make a spectrogram of PDI
 vs = [length(voxelRange{1}), length(voxelRange{2}), length(voxelRange{3})]; % Volume size [voxels]
 % FOR NOW: assume the superframe rate is constant
-sfRate = 1/median(diff(sfStarts)); % Superframe rate [Hz]
+% sfRate = 1/median(diff(sfStarts)); % Superframe rate [Hz]
 
 ws = 20; % Window size (number of samples to include) for the sliding FFT
 nw = RFcount - ws + 1; % Number of windows to compute the FFT over (max possible)
 
 fftLen = ws; % FFT length (adjust if needed)
 
-faxis = (-floor(fftLen/2):ceil(fftLen/2)-1) * sfRate / fftLen; % fftshifted FFT bin frequencies [Hz] (zero at index floor(fftLen/2)+1)
+faxis = (-floor(fftLen/2):ceil(fftLen/2)-1) * chunkRate / fftLen; % fftshifted FFT bin frequencies [Hz] (zero at index floor(fftLen/2)+1)
 
 s = zeros([vs, nw, fftLen], 'single');
 
 for wi = 1:nw % Go through windows and calculate the spectrogram
-    s(:, :, :, wi, :) = fftshift(fft(PDIallSF{3}(:, :, :, wi:wi+ws-1), fftLen, fDim), fDim); % shift only the frequency dim, not the spatial dims
+    s(:, :, :, wi, :) = fftshift(fft(PDIT{3}(:, :, :, wi:wi+ws-1), fftLen, fDim), fDim); % shift only the frequency dim, not the spatial dims
 end
 
 figure; imagesc(sfStarts(1:nw), faxis, abs(squeeze(s(40, 40, 40, :, :)))'); axis xy; xlabel('Time [s]'); ylabel('Frequency [Hz]')
@@ -341,3 +405,4 @@ figure; imagesc(sfStarts(1:nw), faxis, abs(squeeze(s(40, 40, 40, :, :)))'); axis
 % voxelSpectrogramGUI(s, PDIA{3}.^0.5, 'Time', sfStarts(1:nw), 'Freq', faxis, 'Colormap', 'turbo')
 % voxelSpectrogramGUI(PDI_scalogram, PDIA{3}.^0.5, 'Time', sfStarts, 'Freq', faxis, 'Colormap', 'turbo')
 voxelSpectrogramGUI(PDI_scalogram, PDIA.^0.5, 'Time', sfStarts, 'Freq', faxis, 'Colormap', 'turbo')
+voxelSpectrogramGUI(CBV_scalogram, CBVA, 'Time', sfStarts, 'Freq', faxis, 'Colormap', 'turbo')

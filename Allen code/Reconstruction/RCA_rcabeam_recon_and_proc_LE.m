@@ -242,6 +242,7 @@ prm = struct('zstart', zstart, 'zend', zend, 'svLower', sv_threshold_lower, 'svU
 cleanupGPU = onCleanup(@() RCA_DAS_rcabeam('clear')); % release the GPU workspace, also after an error or Ctrl+C
 PDfiles = {};
 grid = [];
+
 for b = 1:numel(blocks)
 % for b = 1
     idx = blocks{b};
@@ -288,7 +289,7 @@ if ~isempty(grid) % empty if every block was skipped
     ReconOpts = Opts; %#ok<NASGU>
     save(fullfile(PDsavepath, 'rcabeam_recon_params.mat'), 'grid', 'ReconOpts') % grid (m) is the same for every file
     save(fullfile(PDsavepath, 'fUS_proc_params.mat'), 'sv_threshold_lower', 'sv_threshold_upper', 'HPF', 'voxelRange', 'zstart', 'zend', ...
-        'tau', 'nTau', 'tau_window_s', 'xp', 'yp', 'zp', 'frameRate', 'blockSize', 'sliceLen')
+        'tau', 'nTau', 'tau_window_s', 'xp', 'yp', 'zp', 'frameRate', 'blockSize', 'sliceLen', 'blocks')
 end
 
 
