@@ -15,7 +15,9 @@
 % Input folder: params.mat (structure P) and either
 %           RF-<maxAngle>-<na>-<frameRate>-<numFrames>-1-<file #>.mat   (RcvData)         Verasonics .mat saves, or
 %           <P.fsFileName><file #, 5 digits>.rf                          (binary, int16)   Verasonics FastSave
-%         (see Opts.fileFormat)
+%           RFc-<file #>.mat                                             (RcvData)         compressed by RCA_compressRF_loop.m
+%         (see Opts.fileFormat: 'auto', 'mat', 'rf' or 'rfc'. auto uses the RFc files if the folder has any, then the RF-*.mat,
+%         then the .rf files. The RFc files are used as is, without unstackFrames)
 % Output: one file per block in the processing save folder, fUSdata-block-<first file #>-<last file #>.mat, with
 %           PDI              [y, x, z, slice]        power Doppler image of each re-sliced superframe
 %           g1               [y, x, z, lag, slice]   temporal field autocorrelation of each re-sliced superframe
@@ -314,14 +316,19 @@ function [PDI, g1, info] = processBlock(fb, fnb, fmt, P, pix, Opts, prm)
             RcvData = S.RcvData;
             clear S
         end
-        if Opts.unstackedFrames
+        if strcmp(fmt, 'rfc')
+            r = RcvData; % (# samples per acquisition, 2*na, numElements, # frames), already unstacked and remapped
+            frameDim = 4;
+        elseif Opts.unstackedFrames
             r = unstackFrames(RcvData, P); % (# samples per frame, # channels, # frames)
+            frameDim = 3;
         else
             r = RcvData;
             if iscell(r), r = r{1}; end
+            frameDim = 3;
         end
         clear RcvData
-        nfk = size(r, 3);
+        nfk = size(r, frameDim);
 
         if k == 1
             nfFile = nfk;
@@ -463,9 +470,16 @@ end
 function [f, fileNum, fmt] = findRFFiles(datapath, P, fileFormat)
 
     fileFormat = lower(fileFormat);
-    if ~ismember(fileFormat, {'auto', 'mat', 'rf'})
-        error('Opts.fileFormat must be auto, mat or rf')
+    if ~ismember(fileFormat, {'auto', 'mat', 'rf', 'rfc'})
+        error('Opts.fileFormat must be auto, mat, rf or rfc')
     end
+
+    % compressed .mat saves (RCA_compressRF_loop.m): RFc-<file #>.mat
+    fc = dir(fullfile(datapath, 'RFc-*.mat'));
+    tokc = regexp({fc.name}, '^RFc-(\d+)\.mat$', 'tokens', 'once');
+    isC = ~cellfun(@isempty, tokc);
+    fc = fc(isC);
+    numC = cellfun(@(t) str2double(t{1}), tokc(isC));
 
     % .mat saves: RF-...-<file #>.mat
     fm = dir(fullfile(datapath, 'RF-*.mat'));
@@ -487,7 +501,12 @@ function [f, fileNum, fmt] = findRFFiles(datapath, P, fileFormat)
 
     switch fileFormat
         case 'auto'
-            if ~isempty(fm)
+            if ~isempty(fc)
+                fmt = 'rfc';
+                if ~isempty(fm) || ~isempty(fr)
+                    fprintf('The folder also has uncompressed RF files, using the RFc-*.mat files (Opts.fileFormat to choose)\n')
+                end
+            elseif ~isempty(fm)
                 fmt = 'mat';
                 if ~isempty(fr)
                     fprintf('The folder has both .mat and .rf RF files, using the .mat files (Opts.fileFormat = ''rf'' for the others)\n')
@@ -495,8 +514,10 @@ function [f, fileNum, fmt] = findRFFiles(datapath, P, fileFormat)
             elseif ~isempty(fr)
                 fmt = 'rf';
             else
-                error('No RF files in %s (RF-*-<file #>.mat, or <P.fsFileName><file #>.rf)', datapath)
+                error('No RF files in %s (RFc-<file #>.mat, RF-*-<file #>.mat, or <P.fsFileName><file #>.rf)', datapath)
             end
+        case 'rfc'
+            fmt = 'rfc';
         case 'mat'
             fmt = 'mat';
         case 'rf'
@@ -505,9 +526,13 @@ function [f, fileNum, fmt] = findRFFiles(datapath, P, fileFormat)
                 error('P has no fsFileName, so the .rf file names are unknown')
             end
     end
-    if strcmp(fmt, 'mat'), f = fm; fileNum = numM; else, f = fr; fileNum = numR; end
+    switch fmt
+        case 'mat', f = fm; fileNum = numM;
+        case 'rfc', f = fc; fileNum = numC;
+        otherwise,  f = fr; fileNum = numR;
+    end
     if isempty(f)
-        error('No .%s RF files in %s', fmt, datapath)
+        error('No %s RF files in %s', fmt, datapath)
     end
     [fileNum, order] = sort(fileNum);
     f = f(order);
