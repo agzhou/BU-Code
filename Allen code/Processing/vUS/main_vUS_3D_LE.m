@@ -350,7 +350,7 @@ else
         % maskToUse = and(vesselAngleMask, stackData(temp_g1_tau1_mask, PP));
         % maskToUse = and(voxel_quality, tempMask);
         % maskToUse = or(voxel_quality, tempMask); %
-        % maskToUse = voxel_quality;
+        % maskToUse = voxel_quality;s
         % maskToUse = vesselMask;
         % maskToUse = true(vs);
         maskToUse = voxel_quality & tempMask & ~flat_g1_mask;

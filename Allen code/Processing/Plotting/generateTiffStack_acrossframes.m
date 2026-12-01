@@ -46,7 +46,7 @@ function generateTiffStack_acrossframes(volumeData, varargin)
         xz_tagstruct.Compression = Tiff.Compression.Deflate;
         setTag(xz_stack, xz_tagstruct) % set the tags
     
-        tf = figure;
+        tf = figure('WindowStyle', 'normal'); % Display the figure in its own window
         colormap(cmap)
     
         % adjust size of the image

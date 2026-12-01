@@ -343,43 +343,15 @@ PDI_scalogram = reshape(PDI_scalogram, [vs, numChunks, num_freqs]);
 %   Optional, big speedup + memory saving if you only care about the LFO band:
 %   ..., 'FrequencyLimits', [fLow fHigh])
 fLow = 0.01;
-fHigh = 0.4;
-fb = cwtfilterbank('SignalLength', numChunks, 'SamplingFrequency', chunkRate, 'Wavelet', 'amor', 'Boundary', 'reflection', 'FrequencyLimits', [fLow, fHigh]);
-
-
+fHigh = 0.16;
 cwtOutput = "abs";     % "complex" (phase kept) | "abs" | "abs2"; abs is ~2x faster and half the memory
-useGPU    = gpuDeviceCount > 0;
-chunkSize = 5000;      % voxels per batch; lower this if the GPU/RAM runs out
 
-SP = cwtPrepare(fb, 'single');                                      % filters pulled out once (self-checks against cwt)
-faxis = SP.faxis; num_freqs = numel(faxis);
-if useGPU, SP.psiT = gpuArray(SP.psiT); end
+rCBVT = (CBVT - mean(CBVT, fDim))./ mean(CBVT, fDim); % Relative change in CBV vs. its temporal mean
 
-voxelsToRun = 1:num_voxels;           % e.g. replace with find(brainMask(:)) to skip voxels outside the brain
-if cwtOutput == "complex", outCls = complex(zeros(1, 'single')); else, outCls = zeros(1, 'single'); end
-
-if iscell(CBVT)
-    CBVT_stacked = single(reshape(CBVT{3}, [num_voxels, numChunks])).'; % [time x voxels], time down the columns
-else
-    CBVT_stacked = single(reshape(CBVT, [num_voxels, numChunks])).';
-end
-
-% Allocate the final array directly in [voxel x time x freq] order (voxels not in voxelsToRun stay 0).
-% NOTE: if the old per-voxel loop above was run, its PDI_scalogram is still in memory: this line briefly
-% needs both. Run `clearvars PDI_scalogram` first if RAM is tight (and you don't need it for comparison).
-CBV_scalogram = zeros(num_voxels, numChunks, num_freqs, 'like', outCls);
-
-for s = 1:chunkSize:numel(voxelsToRun)
-    ii = s:min(s+chunkSize-1, numel(voxelsToRun));
-    Xc = CBVT_stacked(:, voxelsToRun(ii));
-    if useGPU, Xc = gpuArray(Xc); end
-    % cwtBatchedCore returns [time x voxel x freq]; permute just this chunk to [voxel x time x freq] and
-    % write it straight into the final array, so a second full-size copy is never made
-    CBV_scalogram(voxelsToRun(ii), :, :) = permute(gather(cwtBatchedCore(Xc, SP, cwtOutput)), [2 1 3]);
-end
-
-% Reshape to ny, nx, nz, nT, num_freqs (reshape is free: no copy)
-CBV_scalogram = reshape(CBV_scalogram, [vs, numChunks, num_freqs]);
+[CBV_scalogram, faxis_cwt] = scalogram_accel(CBVT, chunkRate, fLow, fHigh, cwtOutput); % faxis_cwt: CWT frequency axis [Hz]
+[rCBV_scalogram, faxis_cwt] = scalogram_accel(rCBVT, chunkRate, fLow, fHigh, cwtOutput); % faxis_cwt: CWT frequency axis [Hz]
+voxelSpectrogramGUI(CBV_scalogram, CBVA, 'Freq', faxis_cwt, 'Colormap', 'turbo')
+voxelSpectrogramGUI(rCBV_scalogram, CBVA, 'Freq', faxis_cwt, 'Colormap', 'turbo')
 
 %% Make a spectrogram of PDI
 vs = [length(voxelRange{1}), length(voxelRange{2}), length(voxelRange{3})]; % Volume size [voxels]
@@ -406,3 +378,37 @@ figure; imagesc(sfStarts(1:nw), faxis, abs(squeeze(s(40, 40, 40, :, :)))'); axis
 % voxelSpectrogramGUI(PDI_scalogram, PDIA{3}.^0.5, 'Time', sfStarts, 'Freq', faxis, 'Colormap', 'turbo')
 voxelSpectrogramGUI(PDI_scalogram, PDIA.^0.5, 'Time', sfStarts, 'Freq', faxis, 'Colormap', 'turbo')
 voxelSpectrogramGUI(CBV_scalogram, CBVA, 'Time', sfStarts, 'Freq', faxis, 'Colormap', 'turbo')
+
+
+%% Plot peak frequency (per voxel) over time
+% Peak frequency = the CWT frequency with the largest scalogram magnitude, at each voxel and time point.
+% NOTE: use the CWT frequency axis (faxis_cwt, from scalogram_accel), NOT 'faxis', which the
+% "Make a spectrogram of PDI" section overwrites with the sliding-FFT bin frequencies.
+% [rCBV_peakVals, rCBV_peakFreqInds] = max(abs(rCBV_scalogram), [], 5); % both [ny, nx, nz, nT]
+% rCBV_peakFreqs = faxis_cwt(rCBV_peakFreqInds); % [Hz], [ny, nx, nz, nT]
+
+[CBV_peakVals, CBV_peakFreqInds] = max(CBV_scalogram, [], 5); % both [ny, nx, nz, nT]
+CBV_peakFreqs = faxis_cwt(CBV_peakFreqInds); % [Hz], [ny, nx, nz, nT]
+
+% Mask out voxels/times where there is no real oscillation (the peak of a noise-only scalogram is meaningless).
+% Keep voxels whose time-averaged peak magnitude is above the pfPrctile-th percentile across voxels (tune this).
+% pfPrctile = 50;
+% meanPeakVal = mean(rCBV_peakVals, 4);
+% pfMask = meanPeakVal > prctile(meanPeakVal(:), pfPrctile); % [ny, nx, nz]
+% rCBV_peakFreqs_masked = rCBV_peakFreqs;
+% rCBV_peakFreqs_masked(repmat(~pfMask, [1, 1, 1, size(rCBV_peakFreqs, 4)])) = NaN; % NaN is ignored by min/max in the tiff stack code
+
+CBV_peakFreqs_masked = CBV_peakFreqs;
+CBV_mask = CBVA < 0.2;
+CBV_peakFreqs_masked(repmat(CBV_mask, [1, 1, 1, size(CBV_peakFreqs_masked, 4)])) = NaN;
+
+% Quick looks:
+% 1) Time-averaged peak frequency map (MIP over y of the masked volume)
+figure; imagesc(squeeze(max(mean(rCBV_peakFreqs_masked, 4, 'omitnan'), [], 1))'); axis image; colormap turbo
+cb = colorbar; cb.Label.String = 'Mean peak frequency [Hz]'; xlabel('x'); ylabel('z')
+% 2) Distribution of peak frequencies over the masked voxels and all time points
+figure; histogram(rCBV_peakFreqs_masked(~isnan(rCBV_peakFreqs_masked)), 50); xlabel('Peak frequency [Hz]'); ylabel('Count')
+%% MIP test
+% test = permute(squeeze(max(CBV_peakFreqs, [], 1));
+% generateTiffStack_acrossframes(rCBV_peakFreqs_masked, [8.8, 8.8, 5.7], 'turbo', 1:80)
+generateTiffStack_acrossframes(CBV_peakFreqs_masked, [8.8, 8.8, 5.7], 'turbo', 1:80)
