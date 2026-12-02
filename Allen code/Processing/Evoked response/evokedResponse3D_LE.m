@@ -73,12 +73,25 @@ channelDim = 2;
 RFTT = squeeze(mean(RFtimeTags - RFTT_start, channelDim)); % Also collapse the channel dimension, since time tags should be the same across channels
 sfStarts = RFTT(1, :).'; % Superframe start times [s]
 
-% Create a new vector for start times of the newly sliced chunks of frames
-% (after blockwise processing)
-numSlicesPerBlock = blockSize * P.numFramesPerBuffer / sliceLen;
-sliceStartFrames = 1:sliceLen:sliceLen*numSlicesPerBlock*numBlocks; % Start frame index of every new slice of frames
+% Names of the block files
+blocksToUse = 1:numBlocks;
+blockFilenames = {};
+if isfield(P, 'fsFileName') % If FastSave was used, indices start from 0
+    fileOffset = 0;
+else
+    fileOffset = 1;
+end
+for bi = 1:length(blocksToUse)
+    blockNum = blocksToUse(bi);
+    
+    blockStartFile = (blockNum-1)*blockSize + fileOffset;
+    blockEndFile = blockStartFile + blockSize - 1;
+    blockFilenames{bi} = sprintf('fUSdata-block-%d-%d.mat', blockStartFile, blockEndFile);
+end
+
+% Start times of the newly sliced chunks of frames (after blockwise processing). The chunks can overlap, so they are read from the block files
 RFTimeTags_allSFStacked_avg = mean(RFTimeTags_allSFStacked, 1);
-sliceStarts = RFTimeTags_allSFStacked_avg(sliceStartFrames) - RFTT_start; % Start time [s] of every new slice of frames, zeroed to the first time
+[sliceStarts, sliceStartFrames] = getSliceTiming_LE(PDpath, blockFilenames, P, RFTimeTags_allSFStacked_avg - RFTT_start); % [s], zeroed to the first time
 
 if isequal(stimType, 'air puff') % For the air puff, there is a marker output, so use that
     % Crop the stimulus (air puff) signal so it's aligned with the start of data
@@ -146,21 +159,6 @@ if ~exist('TDsavepath', 'var')
 end
 save([TDsavepath, 'TD.mat'], 'TD')
 
-
-blocksToUse = 1:numBlocks;
-blockFilenames = {};
-if isfield(P, 'fsFileName') % If FastSave was used, indices start from 0
-    fileOffset = 0;
-else
-    fileOffset = 1;
-end
-for bi = 1:length(blocksToUse)
-    blockNum = blocksToUse(bi);
-    
-    blockStartFile = (blockNum-1)*blockSize + fileOffset;
-    blockEndFile = blockStartFile + blockSize - 1;
-    blockFilenames{bi} = sprintf('fUSdata-block-%d-%d.mat', blockStartFile, blockEndFile);
-end
 
 %% Calculate vUS (g1 fits) for each pre-computed g1 file
 % See main_vUS_3D.m

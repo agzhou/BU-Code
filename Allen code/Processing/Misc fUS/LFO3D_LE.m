@@ -91,22 +91,7 @@ sfCenters = sfStarts + sfWidth / 2;
 
 vs = [length(voxelRange{1}), length(voxelRange{2}), length(voxelRange{3})]; % Volume size [voxels]
 num_voxels = prod(vs);
-% FOR NOW: assume the superframe rate is constant
-sfRate = 1/median(diff(sfStarts)); % Superframe rate [Hz]
-chunkRate = sfRate * (P.numFramesPerBuffer / sliceLen); % Re-sliced chunk rate [Hz]
-numChunks = numBlocks * blockSize * (P.numFramesPerBuffer / sliceLen); % Number of re-sliced chunks
-warning('Code currently assumes a constant chunk rate')
-
-%% Create a struct for all the relevant timing parameters and save
-TD = createStruct(RFTT, sfStarts); % Processing Parameters ======> adjust as needed
-
-if ~exist('TDsavepath', 'var')
-    TDsavepath = uigetdir([PDpath, '..\'], 'Select the path to save the timing data in');
-    TDsavepath = [TDsavepath, '\'];
-end
-save([TDsavepath, 'TD.mat'], 'TD')
-
-%% Define blocks to use
+% Define blocks to use
 warning('need to find some way to record the # of blocks used')
 blocksToUse = 1:numBlocks;
 blockFilenames = {};
@@ -123,6 +108,27 @@ for bi = 1:length(blocksToUse)
     blockFilenames_fUSdata{bi} = sprintf('fUSdata-block-%d-%d.mat', blockStartFile, blockEndFile);
     blockFilenames_tlfUSdata{bi} = sprintf('tlfUSdata-block-%d-%d.mat', blockStartFile, blockEndFile);
 end
+
+% Times of the re-sliced chunks. The chunks can overlap, so they are read from the block files
+RFTimeTags_allSFStacked_avg = mean(RFTimeTags_allSFStacked, 1);
+chunkStarts = getSliceTiming_LE(PDpath, blockFilenames_fUSdata, P, RFTimeTags_allSFStacked_avg - RFTT_start); % [s]
+chunkCenters = chunkStarts + sliceLen / frameRate / 2; % [s]
+% FOR NOW: assume the chunk rate is constant
+chunkRate = 1/median(diff(chunkStarts)); % Re-sliced chunk rate [Hz]
+numChunks = numel(chunkStarts); % Number of re-sliced chunks
+nUneven = nnz(abs(diff(chunkStarts) - 1/chunkRate) > 0.5/chunkRate);
+if nUneven > 0
+    warning('%d of the intervals between chunks differ from the median by more than half. Code currently assumes a constant chunk rate', nUneven)
+end
+
+%% Create a struct for all the relevant timing parameters and save
+TD = createStruct(RFTT, sfStarts); % Processing Parameters ======> adjust as needed
+
+if ~exist('TDsavepath', 'var')
+    TDsavepath = uigetdir([PDpath, '..\'], 'Select the path to save the timing data in');
+    TDsavepath = [TDsavepath, '\'];
+end
+save([TDsavepath, 'TD.mat'], 'TD')
 
 %% Calculate vUS (g1 fits) for each pre-computed g1 file
 % See main_vUS_3D.m
@@ -304,7 +310,7 @@ fHigh = 0.4;
 fb = cwtfilterbank('SignalLength', numChunks, 'SamplingFrequency', chunkRate, 'Wavelet', 'amor', 'Boundary', 'reflection', 'FrequencyLimits', [fLow, fHigh]);
 
 
-cwtOutput = "abs";     % "complex" (phase kept) | "abs" | "abs2"; abs is ~2x faster and half the memory
+cwtOutput = "complex";     % "complex" (phase kept) | "abs" | "abs2"; abs is ~2x faster and half the memory
 useGPU    = gpuDeviceCount > 0;
 chunkSize = 5000;      % voxels per batch; lower this if the GPU/RAM runs out
 
@@ -344,7 +350,7 @@ PDI_scalogram = reshape(PDI_scalogram, [vs, numChunks, num_freqs]);
 %   ..., 'FrequencyLimits', [fLow fHigh])
 fLow = 0.01;
 fHigh = 0.4;
-cwtOutput = "abs";     % "complex" (phase kept) | "abs" | "abs2"; abs is ~2x faster and half the memory
+cwtOutput = "complex";     % "complex" (phase kept) | "abs" | "abs2"; abs is ~2x faster and half the memory
 
 rCBVT = (CBVT - mean(CBVT, fDim))./ mean(CBVT, fDim); % Relative change in CBV vs. its temporal mean
 
@@ -376,8 +382,8 @@ figure; imagesc(sfStarts(1:nw), faxis, abs(squeeze(s(40, 40, 40, :, :)))'); axis
 %% Inspect the spectrogram per voxel
 % voxelSpectrogramGUI(s, PDIA{3}.^0.5, 'Time', sfStarts(1:nw), 'Freq', faxis, 'Colormap', 'turbo')
 % voxelSpectrogramGUI(PDI_scalogram, PDIA{3}.^0.5, 'Time', sfStarts, 'Freq', faxis, 'Colormap', 'turbo')
-voxelSpectrogramGUI(PDI_scalogram, PDIA.^0.5, 'Time', sfStarts, 'Freq', faxis, 'Colormap', 'turbo')
-voxelSpectrogramGUI(CBV_scalogram, CBVA, 'Time', sfStarts, 'Freq', faxis, 'Colormap', 'turbo')
+voxelSpectrogramGUI(PDI_scalogram, PDIA.^0.5, 'Time', chunkCenters, 'Freq', faxis, 'Colormap', 'turbo')
+voxelSpectrogramGUI(CBV_scalogram, CBVA, 'Time', chunkCenters, 'Freq', faxis, 'Colormap', 'turbo')
 
 
 %% Plot peak frequency (per voxel) over time

@@ -13,7 +13,10 @@ function [frameRate] = checkFrameRate(P, filepath)
     % end
     
     dt_all = diff(squeeze(mean(RFTimeTags_allSFStacked, 1)), 1); % Difference in frame timetags
-    dt_subframe = dt_all(dt_all < 0.8*(1/P.sfRate - P.numFramesPerBuffer/P.frameRate)); % Remove the large inter-superframe jumps
+    % Keep the intervals inside a superframe. The frames are stacked superframe after superframe, so interval k (frame k to k+1) is
+    % between two superframes when k is a multiple of the frames per superframe. (A size threshold from the gap length between
+    % superframes does not work when they are back to back, because there is no gap to set it from)
+    dt_subframe = dt_all(mod(1:numel(dt_all), P.numFramesPerBuffer) ~= 0);
     dt = mean(dt_subframe);
     frameRate_actual = 1/dt; % Actual frame rate
     

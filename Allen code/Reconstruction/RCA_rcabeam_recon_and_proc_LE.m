@@ -8,9 +8,12 @@
 %   1. every superframe of the block is beamformed on the GPU, and its IQ gathered to RAM (z cropped to zstart:zend)
 %   2. the block's IQ is joined in time into one long ensemble, and the SVD clutter filter (and the high pass filter) is run on
 %      the WHOLE long ensemble (the temporal covariance is accumulated over the whole block, and one filter matrix is applied)
-%   3. the filtered IQ is re-sliced in time into new "superframes" of sliceLen frames (non-overlapping, any length)
-%   4. each new superframe gives PDI and g1, as in IQ2g1T_3D_nofreqsep_fast (mean power, and g1 for nTau lags)
-% Nothing is carried from one block to the next (no overlap), so blocks can be processed, skipped or redone independently.
+%   3. the filtered IQ is re-sliced in time into windows (new "superframes") of sliceLen frames, one every sliceStep frames. The
+%      windows overlap if sliceStep < sliceLen, e.g. 1000-frame windows every 200 frames at 2000 Hz give 10 outputs per second
+%   4. each window gives PDI and g1, as in IQ2g1T_3D_nofreqsep_fast (mean power, and g1 for nTau lags)
+% With overlapping windows, each block is filtered together with the frames that follow it (look-ahead), so that windows which start
+% in the block can reach into the next file, and the outputs stay evenly spaced from block to block. No result is carried over, so
+% blocks can still be processed, skipped or redone independently.
 
 % Input folder: params.mat (structure P) and either
 %           RF-<maxAngle>-<na>-<frameRate>-<numFrames>-1-<file #>.mat   (RcvData)         Verasonics .mat saves, or
@@ -22,7 +25,11 @@
 %           PDI              [y, x, z, slice]        power Doppler image of each re-sliced superframe
 %           g1               [y, x, z, lag, slice]   temporal field autocorrelation of each re-sliced superframe
 %           fileNumbers      the RF file numbers in the block
-%           nfBlock, sliceLen, nSlices, sliceStartFrame   (first frame of each slice, counted from the start of the block)
+%           nfBlock          frames of the block's own files (nfLookAhead: frames after them that were filtered with it)
+%           sliceLen, sliceStep, outputRate (frameRate / sliceStep), nSlices
+%           sliceStartFrame      first frame of each window, counted from the start of the block
+%           sliceStartFrameAcq   first frame of each window, counted from the start of the acquisition (an index into the frame time tags)
+%           sliceStartTime, sliceCenterTime   [s] from the first time tag of the acquisition (NaN without RFTimeTagsPerChannel.mat)
 %         and PData.mat, rcabeam_recon_params.mat (the pixel grid in m, and the options used) and fUS_proc_params.mat in the
 %         save folder. The IQ is not saved
 
@@ -41,10 +48,17 @@
 %           - The high pass filter is applied to the whole block together with the SVD filter (Opts.hpfOnBlock = true, default),
 %             so only the start of the block has a filter transient, not the start of every slice. false filters each slice
 %             separately instead (the transient is in the start of every slice, as when each file is processed alone)
-%           - Frames at the end of a block that do not fill a whole slice are not used (printed)
+%           - Without look-ahead (sliceStep >= sliceLen, or Opts.lookAhead = false), only whole windows inside the block are made, and
+%             frames at the end of a block that do not fill one are not used (printed)
+%           - Look-ahead (Opts.lookAhead = true, default, only for sliceStep < sliceLen): up to sliceLen - 1 frames are taken from
+%             the following files (sliceLen - sliceStep if the block is a multiple of sliceStep). A following file is only used if
+%             it is selected, has the next file number, and the time tags show no gap before it. Without it the block has fewer
+%             windows (printed). The SVD then runs on the block plus those frames, and the thresholds count against that
+%           - Overlapping windows are not independent samples: PDI is the mean power over the window, so the output is low-passed by
+%             the window (gain |sinc(f * sliceLen / frameRate)|, -3 dB at 0.443 * frameRate / sliceLen) whatever the step is
 %           - The pixel grid, the channel remapping, the .rf/.mat reading and the IQ conventions are the same as
 %             RCA_rcabeam_recon.m. Volumes are [y, x, z] as in the Verasonics IQ files
-%           - The slices have no overlap. Slices of one block share the SVD filter, so they are not independent of each other
+%           - Windows of one block share the SVD filter, so they are not independent of each other
 
 % Inputs (asked with dialogs):
 %   raw data folder, save folder for the processed data, then a dialog with the file numbers, voxel spacing, output and
@@ -54,8 +68,9 @@
 %     High pass filter cutoff      [Hz]
 %     Time lag window              [ms], g1 is calculated for that many lags
 %     Block size                   # of superframes (RF files) in one block
-%     Re-sliced superframe length  # of frames in each new superframe
-% Opts fields that are not asked for (set them in the script below): fileFormat, overwrite, keepPartialBlock, hpfOnBlock,
+%     Re-sliced superframe length  # of frames in each window
+%     Step between slice starts    # of frames from one window to the next ('same': the window length, so no overlap)
+% Opts fields that are not asked for (set them in the script below): fileFormat, overwrite, keepPartialBlock, hpfOnBlock, lookAhead,
 %   das (options for RCA_DAS_rcabeam: frameChunk, fNumber, pythonExe, backend, ...)
 
 %% Add the rcabeam/processing folders (and subfolders) to path
@@ -91,6 +106,7 @@ Opts = setDefault(Opts, 'fileFormat', 'auto');
 Opts = setDefault(Opts, 'overwrite', false);
 Opts = setDefault(Opts, 'keepPartialBlock', false);
 Opts = setDefault(Opts, 'hpfOnBlock', true);
+Opts = setDefault(Opts, 'lookAhead', true);
 Opts = setDefault(Opts, 'das', struct());
 Opts.das.gpuOutput = true; % Keep the IQ on the GPU until each chunk of frames is gathered to RAM (false if the GPU memory is short)
 
@@ -109,8 +125,9 @@ wl = c / (P.Trans.frequency * 1e6);
 
 %% Prompt for processing params
 procParamsPrompt = {'SVD lower bound (of the whole block)', 'SVD upper bound (number, or end = all frames of the block)', 'z start', 'z end', ...
-    'High pass filter cutoff [Hz]', 'Time lag window [ms]', 'Block size [# of superframes (RF files)]', 'Re-sliced superframe length [# of frames]'};
-procParamsDefaults = {'50', 'end', '1', '110', '25', '20', '2', num2str(P.numFramesPerBuffer)};
+    'High pass filter cutoff [Hz]', 'Time lag window [ms]', 'Block size [# of superframes (RF files)]', 'Re-sliced superframe length [# of frames]', ...
+    'Step between slice starts [# of frames] (same = no overlap)'};
+procParamsDefaults = {'50', 'end', '1', '110', '25', '20', '2', num2str(P.numFramesPerBuffer), 'same'};
 procParamsUserInput = inputdlg(procParamsPrompt, 'Input Parameters', 1, procParamsDefaults);
 if isempty(procParamsUserInput)
     fprintf('Cancelled.\n')
@@ -129,16 +146,24 @@ zend = str2double(procParamsUserInput{4});
 tau_window_s = str2double(procParamsUserInput{6}) / 1e3;
 blockSize = str2double(procParamsUserInput{7});
 sliceLen = str2double(procParamsUserInput{8});
-if any(isnan([sv_threshold_lower, sv_threshold_upper, zstart, zend, tau_window_s, blockSize, sliceLen])) || ...
-        blockSize < 1 || sliceLen < 2 || blockSize ~= round(blockSize) || sliceLen ~= round(sliceLen)
-    error('Can''t use these processing parameters. The block size and the re-sliced superframe length must be whole numbers')
+stepText = lower(strtrim(procParamsUserInput{9}));
+if isempty(stepText) || strcmp(stepText, 'same')
+    sliceStep = sliceLen; % no overlap
+else
+    sliceStep = str2double(stepText);
+end
+if any(isnan([sv_threshold_lower, sv_threshold_upper, zstart, zend, tau_window_s, blockSize, sliceLen, sliceStep])) || ...
+        blockSize < 1 || sliceLen < 2 || sliceStep < 1 || blockSize ~= round(blockSize) || sliceLen ~= round(sliceLen) || sliceStep ~= round(sliceStep)
+    error('Can''t use these processing parameters. The block size, the re-sliced superframe length and the step must be whole numbers')
 end
 
 % Set up the High Pass Filter (parameters from the 2020 vUS paper)
 HPF.fc = str2double(procParamsUserInput{5}); % Cutoff frequency [Hz]
 % 25 Hz corresponds to 1 mm/s
 HPF.order = 4; % Butterworth filter order
-frameRate = frameRateFromTimeTags(P, datapath); % like checkFrameRate(P), without its uiopen dialog
+[frameRate, frameTimes] = frameRateFromTimeTags(P, datapath); % like checkFrameRate(P), without its uiopen dialog
+outputRate = frameRate / sliceStep; % windows per second
+fprintf('Windows of %d frames every %d frames (%d frames of overlap): %.4g outputs per second\n', sliceLen, sliceStep, max(0, sliceLen - sliceStep), outputRate)
 HPF.fs = frameRate; % Sampling frequency [Hz]
 [HPF.b, HPF.a] = butter(HPF.order, HPF.fc/(HPF.fs/2), 'high');
 
@@ -147,7 +172,7 @@ if nTau >= sliceLen
     error('The time lag window (%d lags) must be shorter than the re-sliced superframe (%d frames)', nTau, sliceLen)
 end
 tau = (0:nTau - 1)' ./ frameRate; % Time lag vector [s]
-clearvars procParamsPrompt procParamsDefaults procParamsUserInput svUpperText
+clearvars procParamsPrompt procParamsDefaults procParamsUserInput svUpperText stepText
 
 %% Find the RF files, in order of file number
 [f, fileNum, fmt] = findRFFiles(datapath, P, Opts.fileFormat);
@@ -235,8 +260,14 @@ if isempty(blocks)
 end
 fprintf('%d block(s) of up to %d superframes, re-sliced into superframes of %d frames\n', numel(blocks), blockSize, sliceLen)
 
+if isfield(P, 'fsFileName') % FastSave file numbers start at 0, the others at 1
+    fileOffset = 0;
+else
+    fileOffset = 1;
+end
 prm = struct('zstart', zstart, 'zend', zend, 'svLower', sv_threshold_lower, 'svUpper', sv_threshold_upper, 'HPF', HPF, ...
-    'hpfOnBlock', Opts.hpfOnBlock, 'nTau', nTau, 'sliceLen', sliceLen, 'gpuChunkBytes', 0.5e9);
+    'hpfOnBlock', Opts.hpfOnBlock, 'nTau', nTau, 'sliceLen', sliceLen, 'sliceStep', sliceStep, 'lookAhead', Opts.lookAhead, ...
+    'frameRate', frameRate, 'frameTimes', frameTimes, 'fileOffset', fileOffset, 'gpuChunkBytes', 0.5e9);
 
 %% Reconstruct and process, block by block
 cleanupGPU = onCleanup(@() RCA_DAS_rcabeam('clear')); % release the GPU workspace, also after an error or Ctrl+C
@@ -256,7 +287,14 @@ for b = 1:numel(blocks)
 
     fprintf('Block %d/%d: files %s\n', b, numel(blocks), mat2str(fnb(:)'))
     tBlock = tic;
-    [PDI, g1, info] = processBlock(f(idx), fnb, fmt, P, pix, Opts, prm);
+    % The selected files after the block with consecutive file numbers (for the look-ahead), and the files before it in its run
+    run = find(runStart <= idx(1), 1, 'last');
+    after = idx(end) + 1 : runEnd(run);
+    blk = struct();
+    blk.after = f(after);
+    blk.afterNum = fileNum(after);
+    blk.nBefore = idx(1) - runStart(run);
+    [PDI, g1, info] = processBlock(f(idx), fnb, blk, fmt, P, pix, Opts, prm);
     if ~info.ok
         warning('Block %d (files %s) was skipped: %s', b, mat2str(fnb(:)'), info.reason)
         continue
@@ -269,7 +307,12 @@ for b = 1:numel(blocks)
     nfBlock = info.nfBlock; %#ok<NASGU>
     nSlices = info.nSlices; %#ok<NASGU>
     sliceStartFrame = info.sliceStartFrame; %#ok<NASGU>
-    save(outFile, 'PDI', 'g1', 'fileNumbers', 'nfBlock', 'sliceLen', 'nSlices', 'sliceStartFrame', '-v7.3', '-nocompression')
+    nfLookAhead = info.nfLookAhead; %#ok<NASGU>
+    sliceStartFrameAcq = info.sliceStartFrameAcq; %#ok<NASGU>
+    sliceStartTime = info.sliceStartTime; %#ok<NASGU>
+    sliceCenterTime = info.sliceCenterTime; %#ok<NASGU>
+    save(outFile, 'PDI', 'g1', 'fileNumbers', 'nfBlock', 'nfLookAhead', 'sliceLen', 'sliceStep', 'outputRate', 'nSlices', ...
+        'sliceStartFrame', 'sliceStartFrameAcq', 'sliceStartTime', 'sliceCenterTime', '-v7.3', '-nocompression')
     PDfiles{end+1} = outFile; %#ok<SAGROW>
     fprintf('Block %d/%d done and saved as %s (%.1f s)\n', b, numel(blocks), outFile, toc(tBlock))
 
@@ -289,99 +332,183 @@ if ~isempty(grid) % empty if every block was skipped
     ReconOpts = Opts; %#ok<NASGU>
     save(fullfile(PDsavepath, 'rcabeam_recon_params.mat'), 'grid', 'ReconOpts') % grid (m) is the same for every file
     save(fullfile(PDsavepath, 'fUS_proc_params.mat'), 'sv_threshold_lower', 'sv_threshold_upper', 'HPF', 'voxelRange', 'zstart', 'zend', ...
-        'tau', 'nTau', 'tau_window_s', 'xp', 'yp', 'zp', 'frameRate', 'blockSize', 'sliceLen', 'blocks')
+        'tau', 'nTau', 'tau_window_s', 'xp', 'yp', 'zp', 'frameRate', 'blockSize', 'sliceLen', 'sliceStep', 'outputRate', 'blocks')
 end
 
 
-%% Beamform the files of one block, filter the whole block as one ensemble, re-slice it and get PDI and g1 of each slice.
-% fb: file struct array (name, folder) of the block, fnb: their file numbers. prm: processing parameters (see above).
-% Returns PDI [y, x, z, slice], g1 [y, x, z, lag, slice] and info (ok, reason, grid, nx, ny, zrange, nfBlock, nSlices, sliceStartFrame).
-% The block's IQ is a [voxel, frame] matrix IQblock (y fastest, then x, then z), which is only modified by indexed assignments
+%% Beamform the files of one block, filter the whole block (plus its look-ahead frames) as one ensemble, re-slice it into windows and
+% get PDI and g1 of each window.
+% fb: file struct array (name, folder) of the block, fnb: their file numbers.
+% blk: after, afterNum (the selected files that follow the block with consecutive file numbers, for the look-ahead) and nBefore
+%      (# of files before the block in its run of consecutive files, which keeps the window starts evenly spaced across blocks)
+% prm: processing parameters (see above).
+% Returns PDI [y, x, z, slice], g1 [y, x, z, lag, slice] and info (ok, reason, grid, nx, ny, zrange, nfBlock, nfLookAhead, nSlices,
+% sliceStartFrame, sliceStartFrameAcq, sliceStartTime, sliceCenterTime).
+% The ensemble's IQ is a [voxel, frame] matrix IQblock (y fastest, then x, then z), which is only modified by indexed assignments
 % inside this function, so MATLAB does not copy it
-function [PDI, g1, info] = processBlock(fb, fnb, fmt, P, pix, Opts, prm)
+function [PDI, g1, info] = processBlock(fb, fnb, blk, fmt, P, pix, Opts, prm)
 
     PDI = []; g1 = [];
     info = struct('ok', false, 'reason', '');
     nFiles = numel(fb);
     gatherChunk = 50; % frames gathered from the GPU at a time
+    L = prm.sliceLen;
+    step = prm.sliceStep;
+    lookingAhead = prm.lookAhead && step < L; % only overlapping windows need frames from after the block
 
-    %% 1. Beamform each superframe on the GPU and gather it to RAM
+    % index of frame k of file num in the acquisition's list of frame time tags
+    tagIndex = @(num, k) (num - prm.fileOffset) * P.numFramesPerBuffer + k;
+
+    %% 1. Beamform each superframe on the GPU and gather it to RAM. After the block's files, the look-ahead frames
     IQblock = [];
     nfFile = 0; c0 = 0;
-    for k = 1:nFiles
+    nBlockFiles = nFiles;
+    tailTake = []; % # of frames taken from each of the following files
+    ensTag = [];   % time tag index of every frame of the ensemble
+    k = 0;
+    while k < nBlockFiles + numel(tailTake)
+        k = k + 1;
+        isTail = k > nBlockFiles;
         tFile = tic;
-        if strcmp(fmt, 'rf')
-            RcvData = loadBinaryRF(fullfile(fb(k).folder, fb(k).name), P); % stacked [rowsPerFrame, colsPerFrame], int16
+        if isTail
+            thisFile = blk.after(k - nBlockFiles);
+            thisNum = blk.afterNum(k - nBlockFiles);
+            try
+                [r, nfk, frameDim] = readRF(thisFile, fmt, P, Opts);
+            catch err
+                fprintf('  Look-ahead: could not read RF file %d (%s)\n', thisNum, err.message)
+                break
+            end
         else
-            S = load(fullfile(fb(k).folder, fb(k).name), 'RcvData');
-            RcvData = S.RcvData;
-            clear S
+            thisNum = fnb(k);
+            [r, nfk, frameDim] = readRF(fb(k), fmt, P, Opts);
         end
-        if strcmp(fmt, 'rfc')
-            r = RcvData; % (# samples per acquisition, 2*na, numElements, # frames), already unstacked and remapped
-            frameDim = 4;
-        elseif Opts.unstackedFrames
-            r = unstackFrames(RcvData, P); % (# samples per frame, # channels, # frames)
-            frameDim = 3;
-        else
-            r = RcvData;
-            if iscell(r), r = r{1}; end
-            frameDim = 3;
-        end
-        clear RcvData
-        nfk = size(r, frameDim);
 
         if k == 1
             nfFile = nfk;
-        elseif nfk ~= nfFile
+        elseif ~isTail && nfk ~= nfFile
             RCA_DAS_rcabeam('clear');
-            info.reason = sprintf('file %d has %d frames, but file %d has %d (a file that is not complete?)', fnb(k), nfk, fnb(1), nfFile);
+            info.reason = sprintf('file %d has %d frames, but file %d has %d (a file that is not complete?)', thisNum, nfk, fnb(1), nfFile);
             return
+        end
+
+        if isTail % beamform only the frames that the windows need
+            nTake = min(tailTake(k - nBlockFiles), nfk);
+            if frameDim == 4
+                r = r(:, :, :, 1:nTake);
+            else
+                r = r(:, :, 1:nTake);
+            end
+        else
+            nTake = nfk;
         end
 
         % RCA_DAS_rcabeam takes the frame count from P.numSubFrames when that exists, so make sure it matches this file
         Pk = P;
         if isfield(Pk, 'numSubFrames')
-            Pk.numSubFrames = nfk;
+            Pk.numSubFrames = nTake;
         end
 
         [IQ_CR, ~, grid] = RCA_DAS_rcabeam(r, Pk, pix(2), pix(1), pix(3), Opts.das); % [x, y, z, frame], on the GPU if Opts.das.gpuOutput
         clear r
         zr = prm.zstart : min(prm.zend, size(IQ_CR, 3));
 
-        if k == 1
+        if k == 1 % plan the windows and the look-ahead, then allocate the whole ensemble
             nx = size(IQ_CR, 1); ny = size(IQ_CR, 2); nz = numel(zr);
             nvox = ny * nx * nz;
-            IQblock = zeros(nvox, nfFile * nFiles, 'like', complex(single(0))); % complex single, voxel x frame
-            fprintf('  The block''s IQ is %d x %d x %d voxels x %d frames, %.1f GB in RAM\n', ny, nx, nz, nfFile * nFiles, nvox * nfFile * nFiles * 8 / 1e9)
+            nfOwn = nfFile * nFiles;
+
+            if lookingAhead
+                % window starts are on one grid for the whole run of files, so they stay evenly spaced from block to block
+                starts = mod(-blk.nBefore * nfFile, step) + 1 : step : nfOwn;
+                nTailWanted = 0;
+                if ~isempty(starts)
+                    nTailWanted = max(0, starts(end) + L - 1 - nfOwn);
+                end
+            else
+                starts = 1 : step : nfOwn - L + 1;
+                nTailWanted = 0;
+            end
+
+            % Time gaps inside the block are not corrected for, only reported
+            for j = 2:nFiles
+                dt = fileGap(prm, tagIndex(fnb(j-1), nfFile), tagIndex(fnb(j), 1));
+                if dt > 1.5 / prm.frameRate
+                    warning('There is a gap of %.4g ms between RF files %d and %d inside the block', dt * 1e3, fnb(j-1), fnb(j))
+                end
+            end
+
+            % Which of the following files (and how many of their frames) the look-ahead needs
+            need = nTailWanted;
+            prevNum = fnb(end);
+            j = 0;
+            while need > 0
+                j = j + 1;
+                if j > numel(blk.after)
+                    fprintf('  Look-ahead: no further selected file with the next file number after file %d\n', prevNum)
+                    break
+                end
+                dt = fileGap(prm, tagIndex(prevNum, nfFile), tagIndex(blk.afterNum(j), 1));
+                if dt > 1.5 / prm.frameRate
+                    fprintf('  Look-ahead: gap of %.4g ms between RF files %d and %d, windows do not cross it\n', dt * 1e3, prevNum, blk.afterNum(j))
+                    break
+                end
+                tailTake(j) = min(need, nfFile); %#ok<AGROW>
+                need = need - tailTake(j);
+                prevNum = blk.afterNum(j);
+            end
+
+            nfAlloc = nfOwn + sum(tailTake);
+            IQblock = zeros(nvox, nfAlloc, 'like', complex(single(0))); % complex single, voxel x frame
+            fprintf('  The ensemble''s IQ is %d x %d x %d voxels x %d frames (%d of the block + %d look-ahead), %.1f GB in RAM\n', ...
+                ny, nx, nz, nfAlloc, nfOwn, nfAlloc - nfOwn, nvox * nfAlloc * 8 / 1e9)
         end
 
-        for a = 1:gatherChunk:nfk
-            bb = min(a + gatherChunk - 1, nfk);
+        for a = 1:gatherChunk:nTake
+            bb = min(a + gatherChunk - 1, nTake);
             tmp = gather(IQ_CR(:, :, zr, a:bb));
             IQblock(:, c0 + (a:bb)) = reshape(permute(tmp, [2, 1, 3, 4]), nvox, []); % Verasonics order: [y, x, z, frame]
         end
-        c0 = c0 + nfk;
+        ensTag(c0 + (1:nTake)) = tagIndex(thisNum, 1:nTake); %#ok<AGROW>
+        c0 = c0 + nTake;
         clear IQ_CR tmp
-        fprintf('  RF file %d beamformed and gathered to RAM (%.1f s)\n', fnb(k), toc(tFile))
+        fprintf('  RF file %d: %d frames beamformed and gathered to RAM (%.1f s)\n', thisNum, nTake, toc(tFile))
+
+        if isTail && nTake < tailTake(k - nBlockFiles) % a file that is not complete: nothing after it is contiguous
+            break
+        end
     end
     RCA_DAS_rcabeam('clear'); % free the GPU memory for the filtering
-    nfB = size(IQblock, 2);
+    nfEns = c0; % frames in the ensemble. IQblock can have more columns (unused) if the look-ahead came up short
+
+    nWanted = numel(starts);
+    starts = starts(starts + L - 1 <= nfEns);
+    nSlices = numel(starts);
+    if nSlices < 1
+        info.reason = sprintf('the ensemble has %d frames, too few for a window of %d frames', nfEns, L);
+        return
+    end
+    if nSlices < nWanted
+        fprintf('  %d window(s) at the end of the block do not have enough frames after them and are left out\n', nWanted - nSlices)
+    end
+    if ~lookingAhead && nfOwn > starts(end) + L - 1
+        fprintf('  %d frame(s) at the end of the block do not fill a whole window and are not used\n', nfOwn - (starts(end) + L - 1))
+    end
 
     %% 2. SVD clutter filter (and HPF) on the whole long ensemble
     tFilt = tic;
     svLo = prm.svLower;
-    svHi = min(prm.svUpper, nfB);
+    svHi = min(prm.svUpper, nfEns);
     if svLo > svHi
-        error('The SVD lower bound (%d) is above the upper bound (%d frames in the block)', svLo, svHi)
+        error('The SVD lower bound (%d) is above the upper bound (%d frames in the ensemble)', svLo, svHi)
     end
 
-    % Temporal covariance of the whole block, summed over voxel chunks on the GPU
-    vc = max(1, floor(prm.gpuChunkBytes / (8 * nfB)));
-    CM = zeros(nfB, nfB);
+    % Temporal covariance of the whole ensemble, summed over voxel chunks on the GPU
+    vc = max(1, floor(prm.gpuChunkBytes / (8 * nfEns)));
+    CM = zeros(nfEns, nfEns);
     for v0 = 1:vc:nvox
         v1 = min(v0 + vc - 1, nvox);
-        Pc = gpuArray(IQblock(v0:v1, :));
+        Pc = gpuArray(IQblock(v0:v1, 1:nfEns));
         CM = CM + double(gather(Pc' * Pc));
     end
     clear Pc
@@ -393,9 +520,9 @@ function [PDI, g1, info] = processBlock(fb, fnb, fmt, P, pix, Opts, prm)
 
     % Clutter-filter projector Q = V_sel*V_sel'. If most components are kept, build it as I - V_rm*V_rm' instead
     nKeep = svHi - svLo + 1;
-    if nfB - nKeep < nKeep
-        V_rm = V(:, [1:svLo-1, svHi+1:nfB]);
-        Q = eye(nfB) - V_rm * V_rm';
+    if nfEns - nKeep < nKeep
+        V_rm = V(:, [1:svLo-1, svHi+1:nfEns]);
+        Q = eye(nfEns) - V_rm * V_rm';
     else
         V_sel = V(:, svLo:svHi);
         Q = V_sel * V_sel';
@@ -404,7 +531,7 @@ function [PDI, g1, info] = processBlock(fb, fnb, fmt, P, pix, Opts, prm)
 
     if prm.hpfOnBlock
         % causal HPF as a matrix (row j = response to an impulse at frame j), combined with Q, so the data is multiplied once
-        Hm = filter(prm.HPF.b, prm.HPF.a, eye(nfB), [], 2);
+        Hm = filter(prm.HPF.b, prm.HPF.a, eye(nfEns), [], 2);
         T = Q * Hm;
         clear Hm
     else
@@ -415,44 +542,43 @@ function [PDI, g1, info] = processBlock(fb, fnb, fmt, P, pix, Opts, prm)
 
     for v0 = 1:vc:nvox % in place, voxel chunk by voxel chunk
         v1 = min(v0 + vc - 1, nvox);
-        IQblock(v0:v1, :) = gather(gpuArray(IQblock(v0:v1, :)) * T);
+        IQblock(v0:v1, 1:nfEns) = gather(gpuArray(IQblock(v0:v1, 1:nfEns)) * T);
     end
     clear T Pc
-    fprintf('  SVD clutter filter on the whole %d-frame block (%.1f s)\n', nfB, toc(tFilt))
+    fprintf('  SVD clutter filter on the whole %d-frame ensemble (%.1f s)\n', nfEns, toc(tFilt))
 
-    %% 3-4. Re-slice into new superframes, PDI and g1 of each
+    %% 3-4. Re-slice into windows, PDI and g1 of each
     tProc = tic;
-    sliceLen = prm.sliceLen;
-    nSlices = floor(nfB / sliceLen);
-    if nSlices < 1
-        info.reason = sprintf('the block has %d frames, fewer than the re-sliced superframe length %d', nfB, sliceLen);
-        return
-    end
-    if nfB > nSlices * sliceLen
-        fprintf('  %d frame(s) at the end of the block do not fill a whole slice and are not used\n', nfB - nSlices * sliceLen)
-    end
     nTau = prm.nTau;
     PDIv = zeros(nvox, nSlices, 'single');
     g1v = zeros(nvox, nTau, nSlices, 'like', complex(single(0)));
 
-    if ~prm.hpfOnBlock % HPF of each slice alone, as a matrix too
-        Hs = gpuArray(single(filter(prm.HPF.b, prm.HPF.a, eye(sliceLen), [], 2)));
+    if ~prm.hpfOnBlock % HPF of each window alone, as a matrix too
+        Hs = gpuArray(single(filter(prm.HPF.b, prm.HPF.a, eye(L), [], 2)));
     end
-    L = 2^nextpow2(sliceLen + nTau - 1); % FFT length in g1T_fft
-    vc2 = max(1, floor(prm.gpuChunkBytes / (8 * L)));
-    for s = 1:nSlices
-        fr = (s - 1) * sliceLen + (1:sliceLen);
+    nfft = 2^nextpow2(L + nTau - 1); % FFT length in g1T_fft
+    vc2 = max(1, floor(prm.gpuChunkBytes / (8 * nfft)));
+    s0 = 1;
+    while s0 <= nSlices
+        % Windows that start within one window length of window s0 share frames: send their frames to the GPU once
+        s1 = find(starts < starts(s0) + L, 1, 'last');
+        span = starts(s0) : starts(s1) + L - 1;
         for v0 = 1:vc2:nvox
             v1 = min(v0 + vc2 - 1, nvox);
-            Pc = gpuArray(IQblock(v0:v1, fr));
-            if ~prm.hpfOnBlock
-                Pc = Pc * Hs;
+            Pspan = gpuArray(IQblock(v0:v1, span));
+            for s = s0:s1
+                Pc = Pspan(:, starts(s) - starts(s0) + (1:L));
+                if ~prm.hpfOnBlock
+                    Pc = Pc * Hs;
+                end
+                PDIv(v0:v1, s) = gather(sum(abs(Pc).^2, 2) ./ L);
+                g1v(v0:v1, :, s) = gather(g1T_fft(Pc, nTau)); % [voxel, lag]
             end
-            PDIv(v0:v1, s) = gather(sum(abs(Pc).^2, 2) ./ sliceLen);
-            g1v(v0:v1, :, s) = gather(g1T_fft(Pc, nTau)); % [voxel, lag]
         end
+        s0 = s1 + 1;
     end
-    fprintf('  PDI and g1 of %d slices of %d frames (%.1f s)\n', nSlices, sliceLen, toc(tProc))
+    clear Pspan Pc
+    fprintf('  PDI and g1 of %d windows of %d frames, every %d frames (%.1f s)\n', nSlices, L, step, toc(tProc))
 
     PDI = reshape(PDIv, [ny, nx, nz, nSlices]);
     g1 = reshape(g1v, [ny, nx, nz, nTau, nSlices]);
@@ -460,9 +586,62 @@ function [PDI, g1, info] = processBlock(fb, fnb, fmt, P, pix, Opts, prm)
     info.ok = true;
     info.grid = grid;
     info.nx = nx; info.ny = ny; info.zrange = zr;
-    info.nfBlock = nfB;
+    info.nfBlock = nfOwn;
+    info.nfLookAhead = nfEns - nfOwn;
     info.nSlices = nSlices;
-    info.sliceStartFrame = (0:nSlices-1)' * sliceLen + 1;
+    info.sliceStartFrame = starts(:);
+    info.sliceStartFrameAcq = reshape(ensTag(starts), [], 1);
+    tStart = tagTimes(prm.frameTimes, ensTag(starts));
+    tEnd = tagTimes(prm.frameTimes, ensTag(starts + L - 1));
+    info.sliceStartTime = tStart;
+    info.sliceCenterTime = (tStart + tEnd) / 2 + 0.5 / prm.frameRate;
+
+end
+
+
+%% Raw data of one RF file, as RCA_DAS_rcabeam takes it, with its number of frames and the dimension they are in
+function [r, nfk, frameDim] = readRF(file, fmt, P, Opts)
+
+    if strcmp(fmt, 'rf')
+        RcvData = loadBinaryRF(fullfile(file.folder, file.name), P); % stacked [rowsPerFrame, colsPerFrame], int16
+    else
+        S = load(fullfile(file.folder, file.name), 'RcvData');
+        RcvData = S.RcvData;
+        clear S
+    end
+    if strcmp(fmt, 'rfc')
+        r = RcvData; % (# samples per acquisition, 2*na, numElements, # frames), already unstacked and remapped
+        frameDim = 4;
+    elseif Opts.unstackedFrames
+        r = unstackFrames(RcvData, P); % (# samples per frame, # channels, # frames)
+        frameDim = 3;
+    else
+        r = RcvData;
+        if iscell(r), r = r{1}; end
+        frameDim = 3;
+    end
+    nfk = size(r, frameDim);
+
+end
+
+
+%% Time from frame i0 to frame i1 (time tag indices), or 0 if the tags don't cover them (files are then taken to be contiguous)
+function dt = fileGap(prm, i0, i1)
+
+    t = tagTimes(prm.frameTimes, [i0, i1]);
+    dt = t(2) - t(1);
+    if isnan(dt), dt = 0; end
+
+end
+
+
+%% Time tags of the frames idx [s] (column), NaN for frames without one
+function t = tagTimes(frameTimes, idx)
+
+    idx = idx(:);
+    t = nan(numel(idx), 1);
+    ok = idx >= 1 & idx <= numel(frameTimes);
+    t(ok) = frameTimes(idx(ok));
 
 end
 
@@ -734,17 +913,27 @@ end
 
 %% Actual frame rate from the RF time tags of the acquisition (same calculation as checkFrameRate.m, which opens the file with uiopen
 % into the base workspace). Falls back to the nominal P.frameRate if the time tag file is not in the data folder
-function frameRate = frameRateFromTimeTags(P, datapath)
+function [frameRate, frameTimes] = frameRateFromTimeTags(P, datapath)
 
     ttFile = fullfile(datapath, 'RFTimeTagsPerChannel.mat');
     if ~isfile(ttFile)
         warning('%s not found, using the nominal frame rate of %g Hz', ttFile, P.frameRate)
         frameRate = P.frameRate;
+        frameTimes = [];
         return
     end
     S = load(ttFile, 'RFTimeTags_allSFStacked');
+    % time of every frame of the acquisition, from the first time tag (the same zero as the downstream timing scripts)
+    if ismember('RFtimeTags', who('-file', ttFile))
+        S0 = load(ttFile, 'RFtimeTags');
+        t0 = min(S0.RFtimeTags, [], 'all');
+    else
+        t0 = min(S.RFTimeTags_allSFStacked, [], 'all');
+    end
+    frameTimes = double(reshape(mean(S.RFTimeTags_allSFStacked, 1), [], 1)) - double(t0);
     dt_all = diff(squeeze(mean(S.RFTimeTags_allSFStacked, 1)), 1); % Difference in frame timetags
-    dt_subframe = dt_all(dt_all < 0.8*(1/P.sfRate - P.numFramesPerBuffer/P.frameRate)); % Remove the large inter-superframe jumps
+    % Only the intervals inside a superframe: interval k is between two superframes when k is a multiple of the frames per superframe
+    dt_subframe = dt_all(mod(1:numel(dt_all), P.numFramesPerBuffer) ~= 0);
     frameRate_actual = 1 / mean(dt_subframe);
     if abs(P.frameRate - frameRate_actual) > 10 % hardware could lag behind the nominal frame rate
         warning('Nominal frame rate (%g Hz) was not supported by the hardware during data acquisition. Using the actual frame rate of %g Hz instead.', P.frameRate, frameRate_actual)
