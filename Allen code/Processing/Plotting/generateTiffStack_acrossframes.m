@@ -58,7 +58,7 @@ function generateTiffStack_acrossframes(volumeData, varargin)
     
         for f = 1:size(volumeData, 4)
             planeTemp = squeeze(max(volumeData(mwr, :, :, f), [], 1));
-    
+            % figure(tf)
             imagesc(squeeze(planeTemp)')
 
             % Use the timestamp or frame # as the title of each Tiff frame

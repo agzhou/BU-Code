@@ -236,10 +236,11 @@ if iscell(g1)
         % maskToUse = overall_mask_stacked; 
         % maskToUse = and(vesselAngleMask, stackData(temp_g1_tau1_mask, PP));
         % maskToUse = and(voxel_quality, tempMask);
-        maskToUse = or(voxel_quality, tempMask);
+        % maskToUse = or(voxel_quality, tempMask);
         % maskToUse = voxel_quality;
         % maskToUse = vesselMask;
         % volumeViewer(unstackData(maskToUse, PP))
+        maskToUse = voxel_quality & tempMask & ~flat_g1_mask;
     
         maskToUseTrueInds = find(maskToUse).'; % indices where maskTouse is true
         
@@ -350,7 +351,7 @@ else
         % maskToUse = and(vesselAngleMask, stackData(temp_g1_tau1_mask, PP));
         % maskToUse = and(voxel_quality, tempMask);
         % maskToUse = or(voxel_quality, tempMask); %
-        % maskToUse = voxel_quality;s
+        % maskToUse = voxel_quality;
         % maskToUse = vesselMask;
         % maskToUse = true(vs);
         maskToUse = voxel_quality & tempMask & ~flat_g1_mask;

@@ -343,7 +343,7 @@ PDI_scalogram = reshape(PDI_scalogram, [vs, numChunks, num_freqs]);
 %   Optional, big speedup + memory saving if you only care about the LFO band:
 %   ..., 'FrequencyLimits', [fLow fHigh])
 fLow = 0.01;
-fHigh = 0.16;
+fHigh = 0.4;
 cwtOutput = "abs";     % "complex" (phase kept) | "abs" | "abs2"; abs is ~2x faster and half the memory
 
 rCBVT = (CBVT - mean(CBVT, fDim))./ mean(CBVT, fDim); % Relative change in CBV vs. its temporal mean
@@ -408,7 +408,27 @@ figure; imagesc(squeeze(max(mean(rCBV_peakFreqs_masked, 4, 'omitnan'), [], 1))')
 cb = colorbar; cb.Label.String = 'Mean peak frequency [Hz]'; xlabel('x'); ylabel('z')
 % 2) Distribution of peak frequencies over the masked voxels and all time points
 figure; histogram(rCBV_peakFreqs_masked(~isnan(rCBV_peakFreqs_masked)), 50); xlabel('Peak frequency [Hz]'); ylabel('Count')
+
 %% MIP test
 % test = permute(squeeze(max(CBV_peakFreqs, [], 1));
 % generateTiffStack_acrossframes(rCBV_peakFreqs_masked, [8.8, 8.8, 5.7], 'turbo', 1:80)
 generateTiffStack_acrossframes(CBV_peakFreqs_masked, [8.8, 8.8, 5.7], 'turbo', 1:80)
+
+%% Test: get the (non-normalized) scalogram magnitude within some frequency band and plot
+fboi = [0.05, 0.15]; % frequency band of interest [Hz]
+fmask = faxis_cwt >= fboi(1) & faxis_cwt <= fboi(2);
+
+% CBV_SP_fboi = squeeze(sum(CBV_scalogram(:, :, :, :, fmask), 5));% CBV scalogram power within the frequency band of interest, over time
+CBV_SP_fboi = mean(abs(CBV_scalogram(:, :, :, :, fmask)).^1, 5);
+% CBVA as vasculature template...
+% generateTiffStack_acrossframes(CBV_SP_fboi, [8.8, 8.8, 5.7], 'turbo', 1:80)
+% generateTiffStack_acrossframes_resizefix(CBV_SP_fboi, [8.8, 8.8, 5.7], 'turbo', 1:80, [], 95)
+
+% Spatial smoothing test
+% gk = [1 1 2]; % spatial sigma - Gaussian kernel [voxels]
+% CBV_SP_fboi_smoothed = CBV_SP_fboi;
+% for ti = 1:size(CBV_SP_fboi, 4)
+%     CBV_SP_fboi_smoothed(:, :, :, ti) = imgaussfilt3(CBV_SP_fboi(:,:,:,ti), gk);
+% end   % imgaussfilt3 is 3D-only
+% Temporal smoothing test
+% CBV_SP_fboi_smoothed = smoothdata(CBV_SP_fboi, 4, 'gaussian', round(10*chunkRate));  % ~10 s temporal window, tune to your band
