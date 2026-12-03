@@ -10,7 +10,8 @@
 %      the WHOLE long ensemble (the temporal covariance is accumulated over the whole block, and one filter matrix is applied)
 %   3. the filtered IQ is re-sliced in time into windows (new "superframes") of sliceLen frames, one every sliceStep frames. The
 %      windows overlap if sliceStep < sliceLen, e.g. 1000-frame windows every 200 frames at 2000 Hz give 10 outputs per second
-%   4. each window gives PDI and g1, as in IQ2g1T_3D_nofreqsep_fast (mean power, and g1 for nTau lags)
+%   4. each window gives PDI and g1, as in IQ2g1T_3D_nofreqsep_fast (mean power, and g1 for nTau lags), and from g1 the
+%      time-lagged fUS CBV index (g1_to_CBi.m)
 % With overlapping windows, each block is filtered together with the frames that follow it (look-ahead), so that windows which start
 % in the block can reach into the next file, and the outputs stay evenly spaced from block to block. No result is carried over, so
 % blocks can still be processed, skipped or redone independently.
@@ -24,6 +25,8 @@
 % Output: one file per block in the processing save folder, fUSdata-block-<first file #>-<last file #>.mat, with
 %           PDI              [y, x, z, slice]        power Doppler image of each re-sliced superframe
 %           g1               [y, x, z, lag, slice]   temporal field autocorrelation of each re-sliced superframe
+%           CBVi             [y, x, z, slice]        CBV index |g1| / (1 - |g1|) at the lag tau(tau1_index_CBV), from g1_to_CBi.m
+%                            (Opts.tau1_index_CBV, default 2: one frame after lag 0, as in calc_tlfUS_LE.m)
 %           fileNumbers      the RF file numbers in the block
 %           nfBlock          frames of the block's own files (nfLookAhead: frames after them that were filtered with it)
 %           sliceLen, sliceStep, outputRate (frameRate / sliceStep), nSlices
@@ -107,6 +110,7 @@ Opts = setDefault(Opts, 'overwrite', false);
 Opts = setDefault(Opts, 'keepPartialBlock', false);
 Opts = setDefault(Opts, 'hpfOnBlock', true);
 Opts = setDefault(Opts, 'lookAhead', true);
+Opts = setDefault(Opts, 'tau1_index_CBV', 2); % g1 lag index of the CBV index (1 is lag 0)
 Opts = setDefault(Opts, 'das', struct());
 Opts.das.gpuOutput = true; % Keep the IQ on the GPU until each chunk of frames is gathered to RAM (false if the GPU memory is short)
 
@@ -172,6 +176,10 @@ if nTau >= sliceLen
     error('The time lag window (%d lags) must be shorter than the re-sliced superframe (%d frames)', nTau, sliceLen)
 end
 tau = (0:nTau - 1)' ./ frameRate; % Time lag vector [s]
+tau1_index_CBV = Opts.tau1_index_CBV;
+if tau1_index_CBV < 1 || tau1_index_CBV ~= round(tau1_index_CBV) || tau1_index_CBV >= nTau
+    error('Opts.tau1_index_CBV (%g) must be a whole number below the number of lags (%d)', tau1_index_CBV, nTau)
+end
 clearvars procParamsPrompt procParamsDefaults procParamsUserInput svUpperText stepText
 
 %% Find the RF files, in order of file number
@@ -303,6 +311,14 @@ for b = 1:numel(blocks)
     voxelRange = {1:info.nx, 1:info.ny, info.zrange}; % x, y, z indices kept (of the whole reconstructed volume)
     xp = info.nx; yp = info.ny; zp = numel(info.zrange);
 
+    % CBV index of each window (time-lagged fUS). g1_to_CBi takes one window's g1 [y, x, z, lag]; its CBF output is not used here, so
+    % the CBF lag indices given to it are only placeholders
+    CBVi = zeros(size(PDI), 'like', PDI);
+    for s = 1:info.nSlices
+        [~, CBVs] = g1_to_CBi(g1(:, :, :, :, s), tau, tau1_index_CBV, tau1_index_CBV + 1, tau1_index_CBV);
+        CBVi(:, :, :, s) = reshape(CBVs, size(PDI, 1:3)); % (g1_to_CBi squeezes singleton dimensions)
+    end
+
     fileNumbers = fnb; %#ok<NASGU>
     nfBlock = info.nfBlock; %#ok<NASGU>
     nSlices = info.nSlices; %#ok<NASGU>
@@ -311,7 +327,7 @@ for b = 1:numel(blocks)
     sliceStartFrameAcq = info.sliceStartFrameAcq; %#ok<NASGU>
     sliceStartTime = info.sliceStartTime; %#ok<NASGU>
     sliceCenterTime = info.sliceCenterTime; %#ok<NASGU>
-    save(outFile, 'PDI', 'g1', 'fileNumbers', 'nfBlock', 'nfLookAhead', 'sliceLen', 'sliceStep', 'outputRate', 'nSlices', ...
+    save(outFile, 'PDI', 'g1', 'CBVi', 'fileNumbers', 'nfBlock', 'nfLookAhead', 'sliceLen', 'sliceStep', 'outputRate', 'nSlices', ...
         'sliceStartFrame', 'sliceStartFrameAcq', 'sliceStartTime', 'sliceCenterTime', '-v7.3', '-nocompression')
     PDfiles{end+1} = outFile; %#ok<SAGROW>
     fprintf('Block %d/%d done and saved as %s (%.1f s)\n', b, numel(blocks), outFile, toc(tBlock))
@@ -332,7 +348,7 @@ if ~isempty(grid) % empty if every block was skipped
     ReconOpts = Opts; %#ok<NASGU>
     save(fullfile(PDsavepath, 'rcabeam_recon_params.mat'), 'grid', 'ReconOpts') % grid (m) is the same for every file
     save(fullfile(PDsavepath, 'fUS_proc_params.mat'), 'sv_threshold_lower', 'sv_threshold_upper', 'HPF', 'voxelRange', 'zstart', 'zend', ...
-        'tau', 'nTau', 'tau_window_s', 'xp', 'yp', 'zp', 'frameRate', 'blockSize', 'sliceLen', 'sliceStep', 'outputRate', 'blocks')
+        'tau', 'nTau', 'tau_window_s', 'xp', 'yp', 'zp', 'frameRate', 'blockSize', 'sliceLen', 'sliceStep', 'outputRate', 'blocks', 'tau1_index_CBV')
 end
 
 
