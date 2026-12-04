@@ -327,16 +327,21 @@ else
         % quality mask
         [tau_decayed_ind, voxel_quality] = findTauDecayed(g1_exp, tau, t1i, fp.absolute_tau_ss_cutoff_s, fp.too_fast_decay_s);
         % volumeViewer(unstackData(voxel_quality, PP))
+        % voxelTimeseriesGUI(g1_avg, unstackData(voxel_quality, PP), 'ComplexMode', 'abs', 'Colormap', 'turbo')
     
         % Another mask
         temp_g1_tau1_mask = squeeze(abs(g1_exp(:, t1i))) > 0.2; % Note: this does not account for the static component
         % volumeViewer(unstackData(temp_g1_tau1_mask, PP))
+        % voxelTimeseriesGUI(g1_avg, unstackData(temp_g1_tau1_mask, PP), 'ComplexMode', 'abs', 'Colormap', 'turbo')
     
         temp_g1_tau2_mask = squeeze(abs(g1_exp(:, t1i + 1))) > 0.1; % Note: this does not account for the static component
         % volumeViewer(unstackData(temp_g1_tau2_mask, PP))
-    
+        % voxelTimeseriesGUI(g1_avg, unstackData(temp_g1_tau2_mask, PP), 'ComplexMode', 'abs', 'Colormap', 'turbo')
+
         tempMask = and(temp_g1_tau1_mask, temp_g1_tau2_mask);
-    
+        % volumeViewer(unstackData(tempMask, PP))
+        % voxelTimeseriesGUI(g1_avg, unstackData(tempMask, PP), 'ComplexMode', 'abs', 'Colormap', 'gray')
+
         % Struct for storing parameters of the different g1 models
         ifpv = zeros(num_voxels, 1); % initial fit parameter value matrix
         fpn_SG = {"v_tgp", "v_zgp", "F", "DC", "k", "a"}; % Fit parameter names (single Gaussian PSF model)
@@ -354,9 +359,11 @@ else
         % maskToUse = voxel_quality;
         % maskToUse = vesselMask;
         % maskToUse = true(vs);
-        maskToUse = voxel_quality & tempMask & ~flat_g1_mask;
+        % maskToUse = voxel_quality & tempMask & ~flat_g1_mask;
+        maskToUse = voxel_quality & tempMask;
 
         % volumeViewer(double(unstackData(maskToUse, PP)))
+        voxelTimeseriesGUI(g1_avg, unstackData(maskToUse, PP), 'ComplexMode', 'abs', 'Colormap', 'gray')
 
         maskToUseTrueInds = find(maskToUse).'; % indices where maskTouse is true
         
@@ -466,6 +473,205 @@ clearvars g1_exp_to_use temp_g1_model_SG_stacked temp_g1_model_RCA_stacked temp_
 save([PDpath, 'fit_sfa.mat'], 'fit_sfa')
 clearvars fit_SG fit_RCA fit_C
 
+%% g1 average: magnitude-only re-fit of the voxels with low axial velocity (compared to Vtot)
+% Fits abs(g1) with magnitudeModel.m (analytic Jacobian). Needs fit_sfa, g1_exp, Vt0 and Vz0 from the
+% sections above. Results go to fit_sfa.fit_SG_laf and fit_sfa.fit_RCA_laf (laf = low axial flow);
+% the complex fits are not overwritten.
+% NOTE: abs(g1) is the same for +v_zgp and -v_zgp, so the sign of the re-fitted v_zgp comes from the
+% initial guess Vz0, not from the data.
+refitMagOnly = true;   % Set to false to skip this section
+lowVzFraction = 0.1;   % Re-fit voxels with |v_zgp| < lowVzFraction * v
+magMaxIter = 1000;     % abs(g1) fits converge more slowly than complex fits (default of fitBatchedLM is 300)
+
+if refitMagOnly
+    if iscell(g1)
+        g1_exp_laf = g1_exp{3};
+    else
+        g1_exp_laf = g1_exp;
+    end
+    tau_mask = (fit_sfa.t1i:nTau);
+    ifpv = zeros(fit_sfa.num_voxels, 1); % initial fit parameter value matrix
+
+    % ---- Single-Gaussian PSF model ---- %
+    tic
+    inds = find(stackData(abs(fit_sfa.fit_SG.v_zgp) < lowVzFraction.*abs(fit_sfa.fit_SG.v), PP)).';
+    n_laf = numel(inds);
+    base_model = @(X, cols) vUS_3D_quad_batchModel(X, tau(cols), PP.k0, sigma_SG, fit_sfa.s, fit_sfa.w);
+
+    fit_SG_laf = initFitParamStruct(fit_sfa.fpn_SG, ifpv);
+    fit_SG_laf.maskToUseTrueInds = inds;
+    fit_SG_laf.lb = fit_sfa.fit_SG.lb;
+    fit_SG_laf.ub = fit_sfa.fit_SG.ub;
+    fit_SG_laf.xscale = fit_sfa.fit_SG.xscale;
+    fit_SG_laf.model = @(X, cols) magnitudeModel(base_model, X, cols);
+    fit_SG_laf.opts = struct('window', fit_sfa.tau_decayed_ind(inds), 't1i', fit_sfa.t1i, 'jacobian', 'analytic', 'xscale', fit_SG_laf.xscale, 'maxIter', magMaxIter, 'useGPU', useGPU);
+    fit_SG_laf.x0 = [Vt0(inds), Vz0(inds), ones(n_laf, 1), zeros(n_laf, 1), 2.5*ones(n_laf, 1), 0.7.*ones(n_laf, 1)]; % [v_tgp, v_zgp, F, DC, k, a]
+    [fit_SG_laf.x, fit_SG_laf.cost, ~, fit_SG_laf.conv] = fitBatchedLM(fit_SG_laf.model, fit_SG_laf.x0, abs(g1_exp_laf(inds, :)), fit_SG_laf.lb, fit_SG_laf.ub, fit_SG_laf.opts);
+    fit_SG_laf = storeFitParams(fit_SG_laf, fit_sfa.fpn_SG, fit_SG_laf.x, inds, PP); % Store/parse fitted parameters
+    fit_SG_laf.v = sqrt(fit_SG_laf.v_tgp.^2 + fit_SG_laf.v_zgp.^2);
+
+    % Fit quality on abs(g1), for the new magnitude fit and the earlier complex fit of the same voxels
+    [~, rows] = ismember(inds, fit_sfa.maskToUseTrueInds);
+    data_mag = abs(g1_exp_laf(inds, tau_mask));
+    model_mag = fit_SG_laf.model(fit_SG_laf.x .', 1:nTau);
+    model_cplx = fit_SG_laf.model(fit_sfa.fit_SG.x(rows, :).', 1:nTau);
+    np = numel(fit_sfa.fpn_SG);
+    fit_SG_laf.R2 = calcR2(model_mag(tau_mask, :).', data_mag, 2);
+    fit_SG_laf.R2_adj = calcR2_adj(model_mag(tau_mask, :).', data_mag, 2, np);
+    fit_SG_laf.AIC = calcAIC(model_mag(tau_mask, :).', data_mag, 2, np);
+    fit_SG_laf.R2_complexFit = calcR2(model_cplx(tau_mask, :).', data_mag, 2);
+    fit_SG_laf.R2_adj_complexFit = calcR2_adj(model_cplx(tau_mask, :).', data_mag, 2, np);
+    fit_SG_laf.AIC_complexFit = calcAIC(model_cplx(tau_mask, :).', data_mag, 2, np);
+    fprintf('SG: re-fit %d voxels (%.1f%% converged). Median R2 on abs(g1): complex fit %.3f, magnitude fit %.3f\n', ...
+        n_laf, 100*mean(fit_SG_laf.conv), median(fit_SG_laf.R2_complexFit), median(fit_SG_laf.R2))
+    fit_sfa.fit_SG_laf = fit_SG_laf;
+    toc
+
+    % ---- RCA-specific PSF model ---- %
+    tic
+    inds = find(stackData(abs(fit_sfa.fit_RCA.v_zgp) < lowVzFraction.*abs(fit_sfa.fit_RCA.v), PP)).';
+    n_laf = numel(inds);
+    base_model = @(X, cols) vUS_3D_quad_RCA_xy_batchModel(X, tau(cols), PP.k0, sigma_RCA, fit_sfa.s, fit_sfa.w);
+
+    fit_RCA_laf = initFitParamStruct(fit_sfa.fpn_RCA, ifpv);
+    fit_RCA_laf.maskToUseTrueInds = inds;
+    fit_RCA_laf.lb = fit_sfa.fit_RCA.lb;
+    fit_RCA_laf.ub = fit_sfa.fit_RCA.ub;
+    fit_RCA_laf.xscale = fit_sfa.fit_RCA.xscale;
+    fit_RCA_laf.model = @(X, cols) magnitudeModel(base_model, X, cols);
+    fit_RCA_laf.opts = struct('window', fit_sfa.tau_decayed_ind(inds), 't1i', fit_sfa.t1i, 'jacobian', 'analytic', 'xscale', fit_RCA_laf.xscale, 'maxIter', magMaxIter, 'useGPU', useGPU);
+    fit_RCA_laf.x0 = [Vt0(inds), Vt0(inds), Vz0(inds), ones(n_laf, 1), zeros(n_laf, 1), 2.5*ones(n_laf, 1), 0.7.*ones(n_laf, 1)]; % [v_xgp, v_ygp, v_zgp, F, DC, k, a]
+    [fit_RCA_laf.x, fit_RCA_laf.cost, ~, fit_RCA_laf.conv] = fitBatchedLM(fit_RCA_laf.model, fit_RCA_laf.x0, abs(g1_exp_laf(inds, :)), fit_RCA_laf.lb, fit_RCA_laf.ub, fit_RCA_laf.opts);
+    fit_RCA_laf = storeFitParams(fit_RCA_laf, fit_sfa.fpn_RCA, fit_RCA_laf.x, inds, PP); % Store/parse fitted parameters
+    fit_RCA_laf.v = sqrt(fit_RCA_laf.v_xgp.^2 + fit_RCA_laf.v_ygp.^2 + fit_RCA_laf.v_zgp.^2);
+
+    % Fit quality on abs(g1), for the new magnitude fit and the earlier complex fit of the same voxels
+    [~, rows] = ismember(inds, fit_sfa.maskToUseTrueInds);
+    data_mag = abs(g1_exp_laf(inds, tau_mask));
+    model_mag = fit_RCA_laf.model(fit_RCA_laf.x .', 1:nTau);
+    model_cplx = fit_RCA_laf.model(fit_sfa.fit_RCA.x(rows, :).', 1:nTau);
+    np = numel(fit_sfa.fpn_RCA);
+    fit_RCA_laf.R2 = calcR2(model_mag(tau_mask, :).', data_mag, 2);
+    fit_RCA_laf.R2_adj = calcR2_adj(model_mag(tau_mask, :).', data_mag, 2, np);
+    fit_RCA_laf.AIC = calcAIC(model_mag(tau_mask, :).', data_mag, 2, np);
+    fit_RCA_laf.R2_complexFit = calcR2(model_cplx(tau_mask, :).', data_mag, 2);
+    fit_RCA_laf.R2_adj_complexFit = calcR2_adj(model_cplx(tau_mask, :).', data_mag, 2, np);
+    fit_RCA_laf.AIC_complexFit = calcAIC(model_cplx(tau_mask, :).', data_mag, 2, np);
+    fprintf('RCA: re-fit %d voxels (%.1f%% converged). Median R2 on abs(g1): complex fit %.3f, magnitude fit %.3f\n', ...
+        n_laf, 100*mean(fit_RCA_laf.conv), median(fit_RCA_laf.R2_complexFit), median(fit_RCA_laf.R2))
+    fit_sfa.fit_RCA_laf = fit_RCA_laf;
+    toc
+
+    % save([PDpath, 'fit_sfa.mat'], 'fit_sfa')
+    % clearvars g1_exp_laf tau_mask ifpv inds n_laf rows base_model data_mag model_mag model_cplx np fit_SG_laf fit_RCA_laf
+end
+
+%% g1 average: plot data vs. complex fit vs. magnitude fit for the re-fit (low axial velocity) voxels
+% One viewer per PSF model. The traces are |g1| (time axis in ms); the Re vs Im panel shows the data and
+% the complex fit (the magnitude fit has no phase). The displayed volume is the total speed from the
+% magnitude fit, so click on a nonzero voxel: voxels that were not re-fit are 0, and so are their models.
+if iscell(g1)
+    g1_plot = g1{3};
+else
+    g1_plot = g1;
+end
+
+% Single-Gaussian PSF model
+inds = fit_sfa.fit_SG_laf.maskToUseTrueInds;
+[~, rows] = ismember(inds, fit_sfa.maskToUseTrueInds);
+g1_cplxFit = zeros(fit_sfa.num_voxels, nTau);
+g1_magFit = zeros(fit_sfa.num_voxels, nTau);
+g1_cplxFit(inds, :) = vUS_3D_quad_batchModel(fit_sfa.fit_SG.x(rows, :).', tau, PP.k0, sigma_SG, fit_sfa.s, fit_sfa.w).';
+g1_magFit(inds, :) = fit_sfa.fit_SG_laf.model(fit_sfa.fit_SG_laf.x .', 1:nTau).';
+voxelTimeseriesGUI({g1_plot, unstackData(g1_cplxFit, PP), unstackData(g1_magFit, PP)}, fit_sfa.fit_SG_laf.v, ...
+    'DataNames', {'Data', 'SG complex fit', 'SG magnitude fit'}, 'Time', tau.*1e3, ...
+    'ComplexMode', 'abs', 'Colormap', 'turbo', 'CLim', [0, 40e-3])
+
+% RCA-specific PSF model
+inds = fit_sfa.fit_RCA_laf.maskToUseTrueInds;
+[~, rows] = ismember(inds, fit_sfa.maskToUseTrueInds);
+g1_cplxFit = zeros(fit_sfa.num_voxels, nTau);
+g1_magFit = zeros(fit_sfa.num_voxels, nTau);
+g1_cplxFit(inds, :) = vUS_3D_quad_RCA_xy_batchModel(fit_sfa.fit_RCA.x(rows, :).', tau, PP.k0, sigma_RCA, fit_sfa.s, fit_sfa.w).';
+g1_magFit(inds, :) = fit_sfa.fit_RCA_laf.model(fit_sfa.fit_RCA_laf.x .', 1:nTau).';
+voxelTimeseriesGUI({g1_plot, unstackData(g1_cplxFit, PP), unstackData(g1_magFit, PP)}, fit_sfa.fit_RCA_laf.v, ...
+    'DataNames', {'Data', 'RCA complex fit', 'RCA magnitude fit'}, 'Time', tau.*1e3, ...
+    'ComplexMode', 'abs', 'Colormap', 'turbo', 'CLim', [0, 40e-3])
+clearvars g1_plot g1_cplxFit g1_magFit inds rows
+
+%% FOR THE g1 AVERAGE - RE-FIT VOXELS WITH LOW Vz (compared to Vtot) - magnitude only!!!
+% mask_RCA = abs(fit_RCA.v_zgp) < 0.1*abs(fit_RCA.v);
+% mask_SG = abs(fit_SG.v_zgp) < 0.1*abs(fit_SG.v);
+mask_RCA = stackData(abs(fit_RCA.v_zgp) < 0.1*abs(fit_RCA.v), PP);
+mask_SG = stackData(abs(fit_SG.v_zgp) < 0.1*abs(fit_SG.v), PP);
+
+
+% Struct for storing parameters of the different g1 models - low axial flow versions
+ifpv = zeros(num_voxels, 1); % initial fit parameter value matrix
+fit_SG_laf = initFitParamStruct(fpn_SG, ifpv);
+fit_RCA_laf = initFitParamStruct(fpn_RCA, ifpv);
+% fit_C = initFitParamStruct(fpn_C, ifpv);
+
+% maskToUseTrueInds = find(maskToUse).'; % indices where maskTouse is true
+
+% ---- Use batched solver ---- %
+[s, w] = gaussLegendre01(48);
+% Make vectors for bounds for fit parameters (and store in struct 'fb')
+fb.v_xgp = [0, 250e-3];
+fb.v_ygp = [0, 250e-3];
+fb.v_tgp = sqrt(fb.v_xgp.^2 + fb.v_ygp.^2);
+fb.v_zgp = [-50e-3; 50e-3];
+fb.F = [0, 1];
+fb.DC = [0, 1];
+fb.k = [2, 3];
+fb.a = [0, 1];
+fb.C = [0, Inf];
+
+% Single-Gaussian PSF model
+tic
+fit_SG_laf.lb = [fb.v_tgp(1), fb.v_zgp(1), fb.F(1), fb.DC(1), fb.k(1), fb.a(1)]; % Parameter lower bounds [v_tgp, v_zgp, F, DC, k, a]
+fit_SG_laf.ub = [fb.v_tgp(2), fb.v_zgp(2), fb.F(2), fb.DC(2), fb.k(2), fb.a(2)]; % Parameter upper bounds
+
+fit_SG_laf.xscale = [1e-2 1e-2 1 1 1 1];
+fit_SG_laf.model = @(X, cols) abs(vUS_3D_quad_batchModel(X, tau(cols), PP.k0, sigma_SG, s, w));
+% vi   = find(maskToUse);  
+maskToUseTrueInds_SG_laf = find(mask_SG).';
+nv_SG_laf = numel(maskToUseTrueInds_SG_laf);
+fit_SG_laf.opts   = struct('window', tau_decayed_ind(maskToUseTrueInds_SG_laf), 't1i', 2, 'jacobian', 'analytic', 'xscale', fit_SG_laf.xscale, 'useGPU', useGPU);
+fit_SG_laf.x0   = [Vt0(maskToUseTrueInds_SG_laf), Vz0(maskToUseTrueInds_SG_laf), ones(nv_SG_laf, 1), zeros(nv_SG_laf, 1), 2.5*ones(nv_SG_laf, 1), 0.7 .*ones(nv_SG_laf, 1)];
+[fit_SG_laf.x, fit_SG_laf.cost, ~, fit_SG_laf.conv] = fitBatchedLM(fit_SG_laf.model, fit_SG_laf.x0, abs(g1_exp(maskToUseTrueInds_SG_laf, :)), fit_SG_laf.lb, fit_SG_laf.ub, fit_SG_laf.opts);    
+% [fit_SG.x, fit_SG.cost] = vUS_3D_quad_fitBatched(g1_exp{j}(maskToUseTrueInds,:), tau_decayed_ind(maskToUseTrueInds), Vz0(maskToUseTrueInds), tau, PP.k0, sigma_SG, fit_SG.lb, fit_SG.ub);
+[fit_SG_laf] = storeFitParams(fit_SG_laf, fpn_SG, fit_SG_laf.x, maskToUseTrueInds_SG_laf, PP); % Store/parse fitted parameters
+fit_SG_laf.v = sqrt(fit_SG_laf.v_tgp.^2 + fit_SG_laf.v_zgp.^2);
+toc
+
+% RCA-specific PSF model
+tic
+fit_RCA_laf.xscale = [1e-2 1e-2 1e-2 1 1 1 1];
+fit_RCA_laf.lb = [fb.v_xgp(1), fb.v_ygp(1), fb.v_zgp(1), fb.F(1), fb.DC(1), fb.k(1), fb.a(1)]; % Parameter lower bounds [v_xgp, v_ygp, v_zgp, F, DC, k, a]
+fit_RCA_laf.ub = [fb.v_xgp(2), fb.v_ygp(2), fb.v_zgp(2), fb.F(2), fb.DC(2), fb.k(2), fb.a(2)]; % Parameter upper bounds
+fit_RCA_laf.model = @(X, cols) abs(vUS_3D_quad_RCA_xy_batchModel(X, tau(cols), PP.k0, sigma_RCA, s, w));
+maskToUseTrueInds_RCA_laf = find(mask_RCA).';
+nv_RCA_laf = numel(maskToUseTrueInds_RCA_laf);
+fit_RCA_laf.opts   = struct('window', tau_decayed_ind(maskToUseTrueInds_RCA_laf), 't1i', 2, 'jacobian', 'analytic', 'xscale', fit_RCA_laf.xscale, 'useGPU', useGPU);
+fit_RCA_laf.x0   = [Vt0(maskToUseTrueInds_RCA_laf), Vt0(maskToUseTrueInds_RCA_laf), Vz0(maskToUseTrueInds_RCA_laf), ones(nv_RCA_laf, 1), zeros(nv_RCA_laf, 1), 2.5*ones(nv_RCA_laf, 1), 0.7 .*ones(nv_RCA_laf, 1)];
+[fit_RCA_laf.x, fit_RCA_laf.cost, ~, fit_RCA_laf.conv] = fitBatchedLM(fit_RCA_laf.model, fit_RCA_laf.x0, abs(g1_exp(maskToUseTrueInds_RCA_laf, :)), fit_RCA_laf.lb, fit_RCA_laf.ub, fit_RCA_laf.opts);
+[fit_RCA_laf] = storeFitParams(fit_RCA_laf, fpn_RCA, fit_RCA_laf.x, maskToUseTrueInds_RCA_laf, PP); % Store/parse fitted parameters
+fit_RCA_laf.v = sqrt(fit_RCA_laf.v_xgp.^2 + fit_RCA_laf.v_ygp.^2 + fit_RCA_laf.v_zgp.^2);
+toc
+
+% % Combined parameter model
+% fit_C.lb = [fb.C(1), fb.v_zgp(1), fb.F(1), fb.DC(1)];
+% fit_C.ub = [fb.C(2), fb.v_zgp(2), fb.F(2), fb.DC(2)];
+% fit_C.x0 = [500*ones(nv, 1), Vz0(maskToUseTrueInds), ones(nv, 1), zeros(nv, 1)];
+% fit_C.xscale = [500, 1e-2, 1, 1];  % C in units of 500 (its typical magnitude), v_zgp x10mm/s, F, DC
+% 
+% fit_C.model = @(X, cols) vUS_3D_combined_batchModel(X, tau(cols), PP.k0);
+% fit_C.opts = struct('window', tau_decayed_ind(maskToUseTrueInds), 't1i', t1i, 'jacobian', 'analytic', 'xscale', fit_C.xscale, 'useGPU', useGPU);
+% tic
+% [fit_C.x, fit_C.cost, ~, fit_C.conv] = fitBatchedLM(fit_C.model, fit_C.x0, g1_exp(maskToUseTrueInds, :), fit_C.lb, fit_C.ub, fit_C.opts);
+% [fit_C] = storeFitParams(fit_C, fpn_C, fit_C.x, maskToUseTrueInds, PP); % Store/parse fitted parameters
+% toc
 %%
 error('Code is not complete - does not properly fit individual re-sliced LE chunks')
 

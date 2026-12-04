@@ -126,7 +126,7 @@ addpath(genpath(processingbeamCodePath))
     wl = c / (P.Trans.frequency * 1e6);
 
     %% Prompt for processing params
-    procParamsPrompt = {'SVD lower bound', 'SVD upper bound', 'z start', 'z end', 'High pass filter cutoff [Hz]', 'Time lag window [ms]'};
+    procParamsPrompt = {'SVD lower bound', 'SVD upper bound', 'z start', 'z end', 'High pass filter cutoff [Hz] (0 or off = no HPF)', 'Time lag window [ms]'};
     procParamsDefaults = {'50', num2str(P.numFramesPerBuffer), '1', '110', '25', '20'};
     procParamsUserInput = inputdlg(procParamsPrompt, 'Input Parameters', 1, procParamsDefaults);
 
@@ -139,12 +139,22 @@ addpath(genpath(processingbeamCodePath))
     tau_window_s = str2double(procParamsUserInput{6}) / 1e3;
 
     % Set up the High Pass Filter (parameters from the 2020 vUS paper)
-    HPF.fc = str2double(procParamsUserInput{5}); % Cutoff frequency [Hz]
+    hpfText = lower(strtrim(procParamsUserInput{5}));
+    if ismember(hpfText, {'off', 'none'}), hpfText = '0'; end
+    HPF.fc = str2double(hpfText); % Cutoff frequency [Hz], 0 = no high pass filter
+    if ~(HPF.fc >= 0) % also catches NaN
+        error('The high pass filter cutoff must be a frequency in Hz, or 0 / off for no high pass filter')
+    end
     % 25 Hz corresponds to 1 mm/s
     HPF.order = 4; % Butterworth filter order
     [frameRate] = checkFrameRate(P);
     HPF.fs = frameRate; % Sampling frequency [Hz]
-    [HPF.b, HPF.a] = butter(HPF.order, HPF.fc/(HPF.fs/2), 'high');
+    if HPF.fc == 0
+        HPF.b = 1; HPF.a = 1; % pass-through, so the filtering below does not change
+        disp('High pass filter off, only the SVD clutter filter')
+    else
+        [HPF.b, HPF.a] = butter(HPF.order, HPF.fc/(HPF.fs/2), 'high');
+    end
 
     % zstart = 1
     % zend = 110
@@ -156,7 +166,7 @@ addpath(genpath(processingbeamCodePath))
     nTau = ceil(tau_window_s *frameRate); % # of time lags to consider; empirically set by assuming all g1 for voxels containing actual flow decay within 10 ms
     % nTau = ceil(100e-3 *P.frameRate); % # of time lags to consider; empirically set by assuming all g1 for voxels containing actual flow decay within 10 ms
     tau = (0:nTau - 1)' ./ frameRate; % Time lag vector [s]
-    clearvars procParamsPrompt procParamsDefaults procParamsUserInput
+    clearvars procParamsPrompt procParamsDefaults procParamsUserInput hpfText
 
     %% Find the RF files, in order of file number
     [f, fileNum, fmt] = findRFFiles(datapath, P, Opts.fileFormat);

@@ -68,7 +68,7 @@
 %   stacking (same as RCA_rcabeam_recon.m), and a dialog with the processing parameters:
 %     SVD lower / upper bound      kept singular values of the whole block (upper: a number, or 'end')
 %     z start / z end              z index range kept (as in RCA_rcabeam_recon_and_proc.m)
-%     High pass filter cutoff      [Hz]
+%     High pass filter cutoff      [Hz], 0 (or off) = no high pass filter, only the SVD clutter filter
 %     Time lag window              [ms], g1 is calculated for that many lags
 %     Block size                   # of superframes (RF files) in one block
 %     Re-sliced superframe length  # of frames in each window
@@ -129,7 +129,7 @@ wl = c / (P.Trans.frequency * 1e6);
 
 %% Prompt for processing params
 procParamsPrompt = {'SVD lower bound (of the whole block)', 'SVD upper bound (number, or end = all frames of the block)', 'z start', 'z end', ...
-    'High pass filter cutoff [Hz]', 'Time lag window [ms]', 'Block size [# of superframes (RF files)]', 'Re-sliced superframe length [# of frames]', ...
+    'High pass filter cutoff [Hz] (0 or off = no HPF)', 'Time lag window [ms]', 'Block size [# of superframes (RF files)]', 'Re-sliced superframe length [# of frames]', ...
     'Step between slice starts [# of frames] (same = no overlap)'};
 procParamsDefaults = {'50', 'end', '1', '110', '25', '20', '2', num2str(P.numFramesPerBuffer), 'same'};
 procParamsUserInput = inputdlg(procParamsPrompt, 'Input Parameters', 1, procParamsDefaults);
@@ -162,14 +162,24 @@ if any(isnan([sv_threshold_lower, sv_threshold_upper, zstart, zend, tau_window_s
 end
 
 % Set up the High Pass Filter (parameters from the 2020 vUS paper)
-HPF.fc = str2double(procParamsUserInput{5}); % Cutoff frequency [Hz]
+hpfText = lower(strtrim(procParamsUserInput{5}));
+if ismember(hpfText, {'off', 'none'}), hpfText = '0'; end
+HPF.fc = str2double(hpfText); % Cutoff frequency [Hz], 0 = no high pass filter
 % 25 Hz corresponds to 1 mm/s
+if ~(HPF.fc >= 0) % also catches NaN
+    error('The high pass filter cutoff must be a frequency in Hz, or 0 / off for no high pass filter')
+end
 HPF.order = 4; % Butterworth filter order
 [frameRate, frameTimes] = frameRateFromTimeTags(P, datapath); % like checkFrameRate(P), without its uiopen dialog
 outputRate = frameRate / sliceStep; % windows per second
 fprintf('Windows of %d frames every %d frames (%d frames of overlap): %.4g outputs per second\n', sliceLen, sliceStep, max(0, sliceLen - sliceStep), outputRate)
 HPF.fs = frameRate; % Sampling frequency [Hz]
-[HPF.b, HPF.a] = butter(HPF.order, HPF.fc/(HPF.fs/2), 'high');
+if HPF.fc == 0
+    HPF.b = 1; HPF.a = 1; % pass-through, so the filtering below does not change
+    disp('High pass filter off, only the SVD clutter filter')
+else
+    [HPF.b, HPF.a] = butter(HPF.order, HPF.fc/(HPF.fs/2), 'high');
+end
 
 nTau = ceil(tau_window_s * frameRate); % # of time lags to consider; empirically set by assuming all g1 for voxels containing actual flow decay within 10 ms
 if nTau >= sliceLen
@@ -180,7 +190,7 @@ tau1_index_CBV = Opts.tau1_index_CBV;
 if tau1_index_CBV < 1 || tau1_index_CBV ~= round(tau1_index_CBV) || tau1_index_CBV >= nTau
     error('Opts.tau1_index_CBV (%g) must be a whole number below the number of lags (%d)', tau1_index_CBV, nTau)
 end
-clearvars procParamsPrompt procParamsDefaults procParamsUserInput svUpperText stepText
+clearvars procParamsPrompt procParamsDefaults procParamsUserInput svUpperText stepText hpfText
 
 %% Find the RF files, in order of file number
 [f, fileNum, fmt] = findRFFiles(datapath, P, Opts.fileFormat);

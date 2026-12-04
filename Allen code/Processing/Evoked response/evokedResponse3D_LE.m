@@ -3,7 +3,7 @@
 
 stimType = 'visual'; % Add this to a user prompt later
 % stimType = 'air puff';
-numBlocks = 50; % Add this to a user prompt later
+numBlocks = 51; % Add this to a user prompt later
 warning('stimType and numBlocks are currently hard coded')
 
 %% Add the Processing folder (and subfolders) to path
@@ -199,20 +199,25 @@ end
 voxelTimeseriesGUI(VallSF_RCA, mean(VallSF_RCA, fDim), 'Colormap', 'turbo')
 
 % Load proxies from tl-fUS fits
-CBViallSF = [];
+CBVT = [];
 % CBFSiallSF = [];
 for bi = 1:length(blocksToUse)
-
     disp("Loading block " + num2str(blocksToUse(bi)))
-    load([PDpath, 'tlfUSdata-', num2str(bi)], 'CBVi', 'CBFSi')
+    % load([PDpath, 'tlfUSdata-', num2str(bi)], 'CBVi', 'CBFSi')
+    load([PDpath, blockFilenames{bi}], 'CBVi')
 
-    CBViallSF = cat(fDim, CBViallSF, CBVi);
+    CBVT = cat(fDim, CBVT, CBVi);
     % CBFSiallSF = cat(fDim, CBFSiallSF, CBFSi);
 end
-voxelTimeseriesGUI({(PDIT - mean(PDIT, fDim)) ./ max(PDIT - mean(PDIT, fDim), [], fDim), CBViallSF}, PDIA.^0.5, 'Colormap', 'turbo')
+% voxelTimeseriesGUI({(PDIT - mean(PDIT, fDim)) ./ max(PDIT - mean(PDIT, fDim), [], fDim), CBVT}, PDIA.^0.5, 'Colormap', 'turbo')
 
 % Average CBVi across superframes
-CBViA = mean(CBViallSF, fDim);
+CBVA = mean(CBVT, fDim);
+
+PDIT_zm = PDIT - mean(PDIT, fDim);
+CBVT_zm = CBVT - mean(CBVT, fDim);
+voxelTimeseriesGUI({PDIT_zm ./ max(PDIT_zm, [], fDim), CBVT_zm ./ max(CBVT_zm, [], fDim)}, CBVA, 'Colormap', 'turbo') % Compare PDI and CBV index timecourses
+clearvars PDIT_zm CBVT_zm
 
 %% Go through pre-computed data files (for all superframes in the experiment) and store
 % (CELL VERSION)
@@ -262,24 +267,24 @@ end
 voxelTimeseriesGUI(VallSF_RCA{3}, mean(VallSF_RCA{3}, fDim), 'Colormap', 'turbo')
 
 % Load proxies from tl-fUS fits
-CBViallSF = cell(3, 1);
+CBVT = cell(3, 1);
 % CBFSiallSF = cell(3, 1);
 for bi = 1:RFcount
 
     disp(bi)
     load([PDpath, 'tlfUSdata-', num2str(bi)], 'CBVi', 'CBFSi')
     for j = 1:3
-        CBViallSF{j} = cat(fDim, CBViallSF{j}, CBVi{j});
+        CBVT{j} = cat(fDim, CBVT{j}, CBVi{j});
         % CBFSiallSF{j} = cat(fDim, CBFSiallSF{j}, CBFSi{j});
     end
 end
-voxelTimeseriesGUI({(PDIT{3} - mean(PDIT{3}, fDim)) ./ max(PDIT{3} - mean(PDIT{3}, fDim), [], fDim), CBViallSF{3}}, PDIA{3}.^0.5, 'Colormap', 'turbo')
+voxelTimeseriesGUI({(PDIT{3} - mean(PDIT{3}, fDim)) ./ max(PDIT{3} - mean(PDIT{3}, fDim), [], fDim), CBVT{3}}, PDIA{3}.^0.5, 'Colormap', 'turbo')
 
 % Average CBVi across superframes
-CBViA = cell(3, 1);
+CBVA = cell(3, 1);
 % CDIA = cell(3, 1);
 for j = 1:3
-    CBViA{j} = mean(CBViallSF{j}, fDim);
+    CBVA{j} = mean(CBVT{j}, fDim);
 end
 
 %% Smoothing test
@@ -319,7 +324,7 @@ figure; plot(stimTimestamps, cleanStim)
 % [r, z, am] = activationMap3D(PDIallSF{3}./ PDIallSF{3}(:, :, :, 1), test, 1);
 
 %% Resample the data
-rr = 10; % Resampling rate [Hz]
+rr = 2; % Resampling rate [Hz]
 % stim_delay = 1; % stim is delayed for 1 second compared to the acquisition start... [s]
 stim_delay = stimOnsetTimestamps(1) - P.apis.delay_time_ms/1e3;
 
@@ -383,7 +388,8 @@ overlayActivationMap2D(fliplr(PDIA_MIP), fliplr(am_rPDIrs_MIP), x_mm, z_mm, 'Mas
 %         test_3D_activation_roi_mask.m, but as a function
 
 %% tl-fUS trial averaging and correlation
-CBVirs = permute(interp1(sfCenters(1:size(CBViallSF{3}, 4)), permute(CBViallSF{3}, [4, 1, 2, 3]), stimTimestamps(1):1/rr:stimTimestamps(end), "linear", "extrap"), [2, 3, 4, 1]);
+% CBVrs = permute(interp1(sfCenters(1:size(CBVT{3}, 4)), permute(CBVT{3}, [4, 1, 2, 3]), stimTimestamps(1):1/rr:stimTimestamps(end), "linear", "extrap"), [2, 3, 4, 1]);
+CBVrs = permute(interp1(sliceCenters(1:size(CBVT, 4)), permute(CBVT, [4, 1, 2, 3]), stimTimestamps(1):1/rr:stimTimestamps(end), "linear", "extrap"), [2, 3, 4, 1]);
 
 % Calculate trial windows at the resampled rate
 trial_windows = cell(P.numTrials, 1);
@@ -392,26 +398,26 @@ for ind = 1:numel(trial_windows)
 end
 
 % Calculate relative changes before trial averaging
-trial_CBVirs = cell(size(trial_windows));
-trial_rCBVirs = cell(size(trial_windows));
+trial_CBVrs = cell(size(trial_windows));
+trial_rCBVrs = cell(size(trial_windows));
 for ind = 1:numel(trial_windows)
-    trial_CBVirs{ind} = CBVirs(:, :, :, trial_windows{ind});
-    trial_rCBVirs{ind} = trial_CBVirs{ind} ./ repmat(mean(trial_CBVirs{ind}(:, :, :, 1:P.apis.delay_time_ms/1e3 * rr), fDim), [1, 1, 1, size(trial_CBVirs{ind}, fDim)]);
+    trial_CBVrs{ind} = CBVrs(:, :, :, trial_windows{ind});
+    trial_rCBVrs{ind} = trial_CBVrs{ind} ./ repmat(mean(trial_CBVrs{ind}(:, :, :, 1:P.apis.delay_time_ms/1e3 * rr), fDim), [1, 1, 1, size(trial_CBVrs{ind}, fDim)]);
 end
 
 % Trial average
 % trialsToUse = [1:numel(trial_windows)]; % Which trials to keep
-trialsToUse = [1:3, 5, 7, 8, 10];
+% trialsToUse = [1:3, 5, 7, 8, 10];
 % trialsToUse = 1:3; % Testing
-CBVirs_TA = zeros(size(CBViA{3}));
-rCBVirs_TA = zeros(size(CBViA{3}));
+CBVrs_TA = zeros(vs);
+rCBVrs_TA = zeros(vs);
 for ind = trialsToUse
-    CBVirs_TA = CBVirs_TA + 1/numel(trialsToUse) .* trial_CBVirs{ind};
-    rCBVirs_TA = rCBVirs_TA + 1/numel(trialsToUse) .* trial_rCBVirs{ind};
+    CBVrs_TA = CBVrs_TA + 1/numel(trialsToUse) .* trial_CBVrs{ind};
+    rCBVrs_TA = rCBVrs_TA + 1/numel(trialsToUse) .* trial_rCBVrs{ind};
 end
 
 % voxelTimeseriesGUI(trial_rPDIrs, PDIA{3}.^0.5, 'Colormap', 'turbo')
-[r_rCBVirs_TA, z_rCBVirs_TA, am_rCBVirs_TA] = activationMap3D(rCBVirs_TA, stimrs1T, 1);
+[r_rCBVirs_TA, z_rCBVirs_TA, am_rCBVirs_TA] = activationMap3D(rCBVrs_TA, stimrs1T, 1);
 volumeViewer(r_rCBVirs_TA)
 % overlayActivationMap2D(squeeze(PDIA{3}(41, :, :)).^0.5.', squeeze(r_rCBVirs_TA(41, :, :)).', x_mm, z_mm, 'Mask', squeeze(r_rCBVirs_TA(41, :, :)).' > rt, 'Alpha', 0.7, 'AmapClim', [0.2, 0.8], 'ColorbarLabel', 'r', 'Title', 'Activation map over power Doppler');
 overlayActivationMap2D(fliplr(squeeze(PDIA{3}(41, :, :)).^0.5.'), fliplr(squeeze(r_rCBVirs_TA(41, :, :)).'), x_mm, z_mm, 'Mask', fliplr(squeeze(r_rCBVirs_TA(41, :, :)).') > rt, 'Alpha', 0.7, 'AmapClim', [0.2, 0.8], 'ColorbarLabel', 'r', 'Title', 'Activation map over power Doppler');
@@ -438,8 +444,8 @@ end
 % trialsToUse = [1:numel(trial_windows)]; % Which trials to keep
 trialsToUse = [1:3, 5, 7, 8, 10];
 % trialsToUse = 1:3; % Testing
-vUSrs_TA = zeros(size(CBViA{3}));
-rvUSrs_TA = zeros(size(CBViA{3}));
+vUSrs_TA = zeros(size(CBVA{3}));
+rvUSrs_TA = zeros(size(CBVA{3}));
 for ind = trialsToUse
     vUSrs_TA = vUSrs_TA + 1/numel(trialsToUse) .* trial_vUSrs{ind};
     rvUSrs_TA = rvUSrs_TA + 1/numel(trialsToUse) .* trial_rvUSrs{ind};
