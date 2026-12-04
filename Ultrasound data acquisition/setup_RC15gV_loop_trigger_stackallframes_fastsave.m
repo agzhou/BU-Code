@@ -149,7 +149,8 @@ end
 
 % ---- FastSave required variables ---- %
 % fsDriveNames = {'C:\', 'D:\','E:\'}; % Drive names
-fsDriveNames = {'D:\','E:\'}; % Drive names
+fsDriveNames = {'C:\DATA\', 'D:\','E:\'}; % Drive names
+% fsDriveNames = {'D:\','E:\'}; % Drive names
 
 % Prompt for the filename prefix
 fsFileNameDefault = ['RF-', num2str(round(maxAngle)), '-', num2str(na), '-', num2str(round(frameRate)), '-', num2str(numFramesPerSF), '-']; % Filename template (FastSave adds file numbers)
