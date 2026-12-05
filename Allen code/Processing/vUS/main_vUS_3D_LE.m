@@ -334,7 +334,7 @@ else
         % volumeViewer(unstackData(temp_g1_tau1_mask, PP))
         % voxelTimeseriesGUI(g1_avg, unstackData(temp_g1_tau1_mask, PP), 'ComplexMode', 'abs', 'Colormap', 'turbo')
     
-        temp_g1_tau2_mask = squeeze(abs(g1_exp(:, t1i + 1))) > 0.1; % Note: this does not account for the static component
+        temp_g1_tau2_mask = squeeze(abs(g1_exp(:, t1i + 1))) > 0.15; % Note: this does not account for the static component
         % volumeViewer(unstackData(temp_g1_tau2_mask, PP))
         % voxelTimeseriesGUI(g1_avg, unstackData(temp_g1_tau2_mask, PP), 'ComplexMode', 'abs', 'Colormap', 'turbo')
 
@@ -443,12 +443,12 @@ fit_sfa = createStruct(fit_SG, fit_RCA, fit_C, fpn_SG, fpn_RCA, fpn_C, maskToUse
 [temp_g1_model_C_stacked, ~] = vUS_3D_combined_batchModel(fit_sfa.fit_C.x .', tau, PP.k0);
 
 % Test plotting
-% test_g1 = zeros(size(maskToUse, 1), nTau);
-% test_g1(maskToUseTrueInds, :) = temp_g1_model_RCA_stacked.';
-% test_g1_unstacked = unstackData(test_g1, PP);
-% % voxelTimeseriesGUI({g1_avg{3}, test_g1_unstacked}, fit_sfa.fit_RCA.v, 'ComplexMode', 'abs', 'Colormap', 'turbo')
-% voxelTimeseriesGUI({g1_avg, test_g1_unstacked}, fit_sfa.fit_RCA.v, 'ComplexMode', 'abs', 'Colormap', 'turbo')
-
+test_g1 = zeros(size(maskToUse, 1), nTau);
+test_g1(maskToUseTrueInds, :) = temp_g1_model_RCA_stacked.';
+test_g1_unstacked = unstackData(test_g1, PP);
+% voxelTimeseriesGUI({g1_avg{3}, test_g1_unstacked}, fit_sfa.fit_RCA.v, 'ComplexMode', 'abs', 'Colormap', 'turbo')
+voxelTimeseriesGUI({g1_avg, test_g1_unstacked}, fit_sfa.fit_RCA.v, 'ComplexMode', 'abs', 'Colormap', 'turbo', 'CLim', [0, 50e-3])
+clearvars test_g1 test_g1_unstacked
 
 % Calculate fitting quality metrics
 if iscell(g1)

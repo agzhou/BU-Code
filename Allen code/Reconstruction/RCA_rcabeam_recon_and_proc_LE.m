@@ -24,7 +24,8 @@
 %         then the .rf files. The RFc files are used as is, without unstackFrames)
 % Output: one file per block in the processing save folder, fUSdata-block-<first file #>-<last file #>.mat, with
 %           PDI              [y, x, z, slice]        power Doppler image of each re-sliced superframe
-%           g1               [y, x, z, lag, slice]   temporal field autocorrelation of each re-sliced superframe
+%           g1               [y, x, z, lag, slice]   temporal field autocorrelation of each re-sliced superframe (not saved if
+%                            Opts.saveG1 = false)
 %           CBVi             [y, x, z, slice]        CBV index |g1| / (1 - |g1|) at the lag tau(tau1_index_CBV), from g1_to_CBi.m
 %                            (Opts.tau1_index_CBV, default 2: one frame after lag 0, as in calc_tlfUS_LE.m)
 %           fileNumbers      the RF file numbers in the block
@@ -74,6 +75,7 @@
 %     Re-sliced superframe length  # of frames in each window
 %     Step between slice starts    # of frames from one window to the next ('same': the window length, so no overlap)
 % Opts fields that are not asked for (set them in the script below): fileFormat, overwrite, keepPartialBlock, hpfOnBlock, lookAhead,
+%   tau1_index_CBV, saveG1 (false: g1 is not saved, only PDI and CBVi; only the lags needed for CBVi are then calculated),
 %   das (options for RCA_DAS_rcabeam: frameChunk, fNumber, pythonExe, backend, ...)
 
 %% Add the rcabeam/processing folders (and subfolders) to path
@@ -111,6 +113,8 @@ Opts = setDefault(Opts, 'keepPartialBlock', false);
 Opts = setDefault(Opts, 'hpfOnBlock', true);
 Opts = setDefault(Opts, 'lookAhead', true);
 Opts = setDefault(Opts, 'tau1_index_CBV', 2); % g1 lag index of the CBV index (1 is lag 0)
+Opts = setDefault(Opts, 'saveG1', true); % false: do not save g1 of each slice (calc_tlfUS_LE.m and the g1 fits need it)
+% Opts = setDefault(Opts, 'saveG1', false); % false: do not save g1 of each slice (calc_tlfUS_LE.m and the g1 fits need it)
 Opts = setDefault(Opts, 'das', struct());
 Opts.das.gpuOutput = true; % Keep the IQ on the GPU until each chunk of frames is gathered to RAM (false if the GPU memory is short)
 
@@ -283,8 +287,12 @@ if isfield(P, 'fsFileName') % FastSave file numbers start at 0, the others at 1
 else
     fileOffset = 1;
 end
+nTauCalc = nTau; % g1 lags calculated for each window
+if ~Opts.saveG1
+    nTauCalc = tau1_index_CBV + 1; % only what the CBV index needs, which takes much less memory
+end
 prm = struct('zstart', zstart, 'zend', zend, 'svLower', sv_threshold_lower, 'svUpper', sv_threshold_upper, 'HPF', HPF, ...
-    'hpfOnBlock', Opts.hpfOnBlock, 'nTau', nTau, 'sliceLen', sliceLen, 'sliceStep', sliceStep, 'lookAhead', Opts.lookAhead, ...
+    'hpfOnBlock', Opts.hpfOnBlock, 'nTau', nTauCalc, 'sliceLen', sliceLen, 'sliceStep', sliceStep, 'lookAhead', Opts.lookAhead, ...
     'frameRate', frameRate, 'frameTimes', frameTimes, 'fileOffset', fileOffset, 'gpuChunkBytes', 0.5e9);
 
 %% Reconstruct and process, block by block
@@ -337,8 +345,12 @@ for b = 1:numel(blocks)
     sliceStartFrameAcq = info.sliceStartFrameAcq; %#ok<NASGU>
     sliceStartTime = info.sliceStartTime; %#ok<NASGU>
     sliceCenterTime = info.sliceCenterTime; %#ok<NASGU>
-    save(outFile, 'PDI', 'g1', 'CBVi', 'fileNumbers', 'nfBlock', 'nfLookAhead', 'sliceLen', 'sliceStep', 'outputRate', 'nSlices', ...
-        'sliceStartFrame', 'sliceStartFrameAcq', 'sliceStartTime', 'sliceCenterTime', '-v7.3', '-nocompression')
+    outVars = {'PDI', 'CBVi', 'fileNumbers', 'nfBlock', 'nfLookAhead', 'sliceLen', 'sliceStep', 'outputRate', 'nSlices', ...
+        'sliceStartFrame', 'sliceStartFrameAcq', 'sliceStartTime', 'sliceCenterTime'};
+    if Opts.saveG1
+        outVars{end+1} = 'g1'; %#ok<SAGROW>
+    end
+    save(outFile, outVars{:}, '-v7.3', '-nocompression')
     PDfiles{end+1} = outFile; %#ok<SAGROW>
     fprintf('Block %d/%d done and saved as %s (%.1f s)\n', b, numel(blocks), outFile, toc(tBlock))
 
@@ -356,9 +368,10 @@ if ~isempty(grid) % empty if every block was skipped
     end
 
     ReconOpts = Opts; %#ok<NASGU>
+    saveG1 = Opts.saveG1; %#ok<NASGU>
     save(fullfile(PDsavepath, 'rcabeam_recon_params.mat'), 'grid', 'ReconOpts') % grid (m) is the same for every file
     save(fullfile(PDsavepath, 'fUS_proc_params.mat'), 'sv_threshold_lower', 'sv_threshold_upper', 'HPF', 'voxelRange', 'zstart', 'zend', ...
-        'tau', 'nTau', 'tau_window_s', 'xp', 'yp', 'zp', 'frameRate', 'blockSize', 'sliceLen', 'sliceStep', 'outputRate', 'blocks', 'tau1_index_CBV')
+        'tau', 'nTau', 'tau_window_s', 'xp', 'yp', 'zp', 'frameRate', 'blockSize', 'sliceLen', 'sliceStep', 'outputRate', 'blocks', 'tau1_index_CBV', 'saveG1')
 end
 
 
