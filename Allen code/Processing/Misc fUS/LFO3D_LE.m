@@ -142,8 +142,9 @@ CBVT = [];
 for bi = 1:length(blocksToUse)
 
     disp("Loading block " + num2str(blocksToUse(bi)))
-    load([PDpath, blockFilenames_fUSdata{bi}], 'PDI')
-    load([tlfUSpath, blockFilenames_tlfUSdata{bi}], 'CBVi')
+    % load([PDpath, blockFilenames_fUSdata{bi}], 'PDI')
+    load([PDpath, blockFilenames_fUSdata{bi}], 'PDI', 'CBVi')
+    % load([tlfUSpath, blockFilenames_tlfUSdata{bi}], 'CBVi')
 
     PDIT = cat(fDim, PDIT, PDI);
     CBVT = cat(fDim, CBVT, squeeze(CBVi));
@@ -301,6 +302,66 @@ clearvars PDIT_zm CBVT_zm
 % end
 % toc
 
+%% Accelerated scalogram code - PDI (RESAMPLED)
+% Downsample
+sampleRate_target = 2; % Target resampled rate [Hz]
+warning('chunkRate is being rounded')
+sampleRate_orig = round(chunkRate);
+PDIT_rs = resample(PDIT - mean(PDIT, fDim), sampleRate_target, sampleRate_orig, 'Dimension', fDim);  % low-pass + downsample along time
+fs_rs = chunkRate * sampleRate_target/sampleRate_orig;
+t_rs  = chunkStarts(1:1/(sampleRate_target/sampleRate_orig):end);                              % matching time axis
+
+
+% fb = cwtfilterbank('SignalLength', numChunks, 'SamplingFrequency', chunkRate, 'Wavelet', 'amor', 'Boundary', 'reflection');
+%   Optional, big speedup + memory saving if you only care about the LFO band:
+%   ..., 'FrequencyLimits', [fLow fHigh])
+fLow = 0.01;
+fHigh = 0.4;
+fb = cwtfilterbank('SignalLength', size(PDIT_rs, fDim), 'SamplingFrequency', fs_rs, 'Wavelet', 'amor', 'Boundary', 'reflection', 'FrequencyLimits', [fLow, fHigh]);
+
+
+
+cwtOutput = "complex";     % "complex" (phase kept) | "abs" | "abs2"; abs is ~2x faster and half the memory
+% cwtOutput = 'abs'
+
+[PDI_rs_scalogram, faxis_cwt] = scalogram_accel(PDIT_rs, fs_rs, fLow, fHigh, cwtOutput);
+
+voxelSpectrogramGUI(PDI_rs_scalogram, PDIA.^0.5, 'Time', t_rs, 'Freq', faxis_cwt, 'Colormap', 'turbo')
+
+% useGPU    = gpuDeviceCount > 0;
+% chunkSize = 5000;      % voxels per batch; lower this if the GPU/RAM runs out
+% 
+% SP = cwtPrepare(fb, 'single');                                      % filters pulled out once (self-checks against cwt)
+% faxis = SP.faxis; num_freqs = numel(faxis);
+% if useGPU, SP.psiT = gpuArray(SP.psiT); end
+% 
+% voxelsToRun = 1:num_voxels;           % e.g. replace with find(brainMask(:)) to skip voxels outside the brain
+% if cwtOutput == "complex", outCls = complex(zeros(1, 'single')); else, outCls = zeros(1, 'single'); end
+% 
+% if iscell(PDIT)
+%     PDIT_stacked = single(reshape(PDIT{3}, [num_voxels, numChunks])).'; % [time x voxels], time down the columns
+% else
+%     PDIT_stacked = single(reshape(PDIT, [num_voxels, numChunks])).';
+% end
+% 
+% % Allocate the final array directly in [voxel x time x freq] order (voxels not in voxelsToRun stay 0).
+% % NOTE: if the old per-voxel loop above was run, its PDI_scalogram is still in memory: this line briefly
+% % needs both. Run `clearvars PDI_scalogram` first if RAM is tight (and you don't need it for comparison).
+% PDI_scalogram = zeros(num_voxels, numChunks, num_freqs, 'like', outCls);
+% 
+% for s = 1:chunkSize:numel(voxelsToRun)
+%     ii = s:min(s+chunkSize-1, numel(voxelsToRun));
+%     Xc = PDIT_stacked(:, voxelsToRun(ii));
+%     if useGPU, Xc = gpuArray(Xc); end
+%     % cwtBatchedCore returns [time x voxel x freq]; permute just this chunk to [voxel x time x freq] and
+%     % write it straight into the final array, so a second full-size copy is never made
+%     PDI_scalogram(voxelsToRun(ii), :, :) = permute(gather(cwtBatchedCore(Xc, SP, cwtOutput)), [2 1 3]);
+% end
+% 
+% % Reshape to ny, nx, nz, nT, num_freqs (reshape is free: no copy)
+% PDI_scalogram = reshape(PDI_scalogram, [vs, numChunks, num_freqs]);
+
+
 %% Accelerated scalogram code - PDI
 % fb = cwtfilterbank('SignalLength', numChunks, 'SamplingFrequency', chunkRate, 'Wavelet', 'amor', 'Boundary', 'reflection');
 %   Optional, big speedup + memory saving if you only care about the LFO band:
@@ -310,7 +371,8 @@ fHigh = 0.4;
 fb = cwtfilterbank('SignalLength', numChunks, 'SamplingFrequency', chunkRate, 'Wavelet', 'amor', 'Boundary', 'reflection', 'FrequencyLimits', [fLow, fHigh]);
 
 
-cwtOutput = "complex";     % "complex" (phase kept) | "abs" | "abs2"; abs is ~2x faster and half the memory
+% cwtOutput = "complex";     % "complex" (phase kept) | "abs" | "abs2"; abs is ~2x faster and half the memory
+cwtOutput = 'abs'
 useGPU    = gpuDeviceCount > 0;
 chunkSize = 5000;      % voxels per batch; lower this if the GPU/RAM runs out
 
@@ -385,7 +447,12 @@ figure; imagesc(sfStarts(1:nw), faxis, abs(squeeze(s(40, 40, 40, :, :)))'); axis
 voxelSpectrogramGUI(PDI_scalogram, PDIA.^0.5, 'Time', chunkCenters, 'Freq', faxis, 'Colormap', 'turbo')
 voxelSpectrogramGUI(CBV_scalogram, CBVA, 'Time', chunkCenters, 'Freq', faxis, 'Colormap', 'turbo')
 
+%% Plot the phase of each voxel, averaged over some frequency band
+% Average after taking the angle
+test = squeeze(PDI_rs_scalogram(29, 40, 17, :, :));
+a = angle(test);
 
+figure; imagesc(t_rs, faxis_cwt, a.')
 %% Plot peak frequency (per voxel) over time
 % Peak frequency = the CWT frequency with the largest scalogram magnitude, at each voxel and time point.
 % NOTE: use the CWT frequency axis (faxis_cwt, from scalogram_accel), NOT 'faxis', which the

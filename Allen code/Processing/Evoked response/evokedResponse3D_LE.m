@@ -3,7 +3,7 @@
 
 stimType = 'visual'; % Add this to a user prompt later
 % stimType = 'air puff';
-numBlocks = 51; % Add this to a user prompt later
+numBlocks = 71; % Add this to a user prompt later
 warning('stimType and numBlocks are currently hard coded')
 
 %% Add the Processing folder (and subfolders) to path
@@ -336,6 +336,7 @@ if iscell(PDIT)
     PDIrs = permute(interp1(sliceCenters(1:size(PDIT{3}, 4)), permute(PDIT{3}, [4, 1, 2, 3]), stimTimestamps(1):1/rr:stimTimestamps(end), "linear", "extrap"), [2, 3, 4, 1]);
 else
     PDIrs = permute(interp1(sliceCenters(1:size(PDIT, 4)), permute(PDIT, [4, 1, 2, 3]), stimTimestamps(1):1/rr:stimTimestamps(end), "linear", "extrap"), [2, 3, 4, 1]);
+    % PDIrs = permute(interp1(sliceCenters(1:size(PDIT, 4)), permute(PDIT, [4, 1, 2, 3]), stimTimestamps(1):1/rr:stimTimestamps(end), "linear"), [2, 3, 4, 1]);
 end
 % CDIrs = permute(interp1(sfCenters, permute(abs(CDIallSF{3}), [4, 1, 2, 3]), stimTimestamps(1):1/rr:stimTimestamps(end), "linear", "extrap"), [2, 3, 4, 1]);
 
@@ -350,7 +351,8 @@ trial_PDIrs = cell(size(trial_windows));
 trial_rPDIrs = cell(size(trial_windows));
 for ind = 1:numel(trial_windows)
     trial_PDIrs{ind} = PDIrs(:, :, :, trial_windows{ind});
-    trial_rPDIrs{ind} = trial_PDIrs{ind} ./ repmat(mean(trial_PDIrs{ind}(:, :, :, 1:P.apis.delay_time_ms/1e3 * rr), 4), [1, 1, 1, size(trial_PDIrs{ind}, 4)]);
+    % trial_rPDIrs{ind} = trial_PDIrs{ind} ./ repmat(mean(trial_PDIrs{ind}(:, :, :, 1:P.apis.delay_time_ms/1e3 * rr), 4), [1, 1, 1, size(trial_PDIrs{ind}, 4)]);
+    trial_rPDIrs{ind} = trial_PDIrs{ind} ./ repmat(median(trial_PDIrs{ind}(:, :, :, 1:P.apis.delay_time_ms/1e3 * rr), 4), [1, 1, 1, size(trial_PDIrs{ind}, 4)]);
 end
 
 % Trial average
@@ -373,16 +375,27 @@ volumeViewer(r_rPDIrs_TA)
 
 % voxelTimeseriesGUI(rPDIrs_TA, PDIA, 'Colormap', 'turbo')
 voxelTimeseriesGUI(rPDIrs_TA, am_rPDIrs_TA, 'Colormap', 'turbo')
+% voxelTimeseriesGUI(trial_rPDIrs(trialsToUse), am_rPDIrs_TA, 'Colormap', 'turbo')
+% voxelTimeseriesGUI(rPDIrs_TA, am_rPDIrs_TA, 'Colormap', 'turbo')
 
-
-figure; imagesc(x_mm, z_mm, r_rPDIrs_TA); colormap jet; xlabel('x'); ylabel('z'); title('r'); daspect([PData.PDelta(1), PData.PDelta(1), PData.PDelta(3)])
+figure; imagesc(x_mm, z_mm, squeeze(max(r_rPDIrs_TA, [], 1)).'); colormap jet; xlabel('x'); ylabel('z'); title('r'); daspect([PData.PDelta(1), PData.PDelta(1), PData.PDelta(3)])
+figure; imagesc(x_mm, z_mm, squeeze(max(am_rPDIrs_TA, [], 1)).'); colormap jet; xlabel('x'); ylabel('z'); title('am'); daspect([PData.PDelta(1), PData.PDelta(1), PData.PDelta(3)])
 % set(gca, 'XDir', 'reverse')
 % Overlay the MIP'd activation map (nonzero where z exceeds the threshold) on the averaged power Doppler MIP
+
+% Select coronal MIP (y) range
+figure; imagesc(squeeze(max(r_rPDIrs_TA, [], 3))); colormap turbo
+[testx, testy] = getpts;
+testy = sort(testy); % Sort to be low to high
+yrange = floor(testy(1)):ceil(testy(2));
 PDIA_MIP = squeeze(max(PDIA, [], 1)).';
-am_rPDIrs_MIP = squeeze(max(am_rPDIrs_TA, [], 1)).';
+am_rPDIrs_MIP = squeeze(max(am_rPDIrs_TA(yrange, :, :), [], 1)).';
+r_rPDIrs_MIP = squeeze(max(r_rPDIrs_TA(yrange, :, :), [], 1)).';
 rt = 0.1; % r threshold
-overlayActivationMap2D(PDIA_MIP, am_rPDIrs_MIP, x_mm, z_mm, 'Mask', am_rPDIrs_MIP > rt, 'Alpha', 0.7, 'AmapClim', [min(am_rPDIrs_TA, [], 'all'), max(am_rPDIrs_TA, [], 'all')], 'ColorbarLabel', 'am', 'Title', 'Activation map over power Doppler');
+% overlayActivationMap2D(PDIA_MIP, am_rPDIrs_MIP, x_mm, z_mm, 'Mask', am_rPDIrs_MIP > rt, 'Alpha', 0.7, 'AmapClim', [min(am_rPDIrs_TA, [], 'all'), max(am_rPDIrs_TA, [], 'all')], 'ColorbarLabel', 'am', 'Title', 'Activation map over power Doppler');
 overlayActivationMap2D(fliplr(PDIA_MIP), fliplr(am_rPDIrs_MIP), x_mm, z_mm, 'Mask', fliplr(am_rPDIrs_MIP) > rt, 'Alpha', 0.7, 'AmapClim', [min(am_rPDIrs_TA, [], 'all'), max(am_rPDIrs_TA, [], 'all')], 'ColorbarLabel', 'am', 'Title', 'Activation map over power Doppler');
+% overlayActivationMap2D(fliplr(PDIA_MIP), fliplr(r_rPDIrs_MIP), x_mm, z_mm, 'Mask', fliplr(r_rPDIrs_MIP) > rt, 'Alpha', 0.7, 'AmapClim', [min(r_rPDIrs_TA, [], 'all'), max(r_rPDIrs_TA, [], 'all')], 'ColorbarLabel', 'am', 'Title', 'Activation map over power Doppler');
+overlayActivationMap2D(fliplr(PDIA_MIP), fliplr(r_rPDIrs_MIP), x_mm, z_mm, 'Mask', fliplr(r_rPDIrs_MIP) > rt, 'Alpha', 0.7, 'AmapClim', [0, max(r_rPDIrs_TA, [], 'all')], 'ColorbarLabel', 'r', 'Title', 'Correlation map over power Doppler');
 
 %  TO DO: incorporate the 3D ROI and average timecourse stuff as in
 %         test_3D_activation_roi_mask.m, but as a function
@@ -416,12 +429,22 @@ for ind = trialsToUse
     rCBVrs_TA = rCBVrs_TA + 1/numel(trialsToUse) .* trial_rCBVrs{ind};
 end
 
-% voxelTimeseriesGUI(trial_rPDIrs, PDIA{3}.^0.5, 'Colormap', 'turbo')
-[r_rCBVirs_TA, z_rCBVirs_TA, am_rCBVirs_TA] = activationMap3D(rCBVrs_TA, stimrs1T, 1);
-volumeViewer(r_rCBVirs_TA)
+% voxelTimeseriesGUI(trial_rCBVrs, CBVA, 'Colormap', 'turbo')
+[r_rCBVrs_TA, z_rCBVrs_TA, am_rCBVrs_TA] = activationMap3D(rCBVrs_TA, stimrs1T, 1);
+
+% voxelTimeseriesGUI(trial_rCBVrs(trialsToUse), r_rCBVrs_TA, 'Colormap', 'turbo')
+volumeViewer(r_rCBVrs_TA)
+figure; imagesc(x_mm, z_mm, squeeze(max(r_rCBVrs_TA, [], 1)).'); colormap jet; xlabel('x'); ylabel('z'); title('r'); daspect([PData.PDelta(1), PData.PDelta(1), PData.PDelta(3)])
+
 % overlayActivationMap2D(squeeze(PDIA{3}(41, :, :)).^0.5.', squeeze(r_rCBVirs_TA(41, :, :)).', x_mm, z_mm, 'Mask', squeeze(r_rCBVirs_TA(41, :, :)).' > rt, 'Alpha', 0.7, 'AmapClim', [0.2, 0.8], 'ColorbarLabel', 'r', 'Title', 'Activation map over power Doppler');
-overlayActivationMap2D(fliplr(squeeze(PDIA{3}(41, :, :)).^0.5.'), fliplr(squeeze(r_rCBVirs_TA(41, :, :)).'), x_mm, z_mm, 'Mask', fliplr(squeeze(r_rCBVirs_TA(41, :, :)).') > rt, 'Alpha', 0.7, 'AmapClim', [0.2, 0.8], 'ColorbarLabel', 'r', 'Title', 'Activation map over power Doppler');
-overlayActivationMap2D(fliplr(squeeze(PDIA{3}(41, :, :)).^0.5.'), fliplr(squeeze(am_rCBVirs_TA(41, :, :)).'), x_mm, z_mm, 'Mask', fliplr(squeeze(am_rCBVirs_TA(41, :, :)).') > 0.3, 'Alpha', 0.7, 'AmapClim', [0.1, 0.5], 'ColorbarLabel', 'am', 'Title', 'Activation map over power Doppler');
+% overlayActivationMap2D(fliplr(squeeze(PDIA(41, :, :)).^0.5.'), fliplr(squeeze(r_rCBVirs_TA(41, :, :)).'), x_mm, z_mm, 'Mask', fliplr(squeeze(r_rCBVirs_TA(41, :, :)).') > rt, 'Alpha', 0.7, 'AmapClim', [0.2, 0.8], 'ColorbarLabel', 'r', 'Title', 'Activation map over power Doppler');
+% overlayActivationMap2D(fliplr(squeeze(PDIA(41, :, :)).^0.5.'), fliplr(squeeze(am_rCBVirs_TA(41, :, :)).'), x_mm, z_mm, 'Mask', fliplr(squeeze(am_rCBVirs_TA(41, :, :)).') > 0.3, 'Alpha', 0.7, 'AmapClim', [0.1, 0.5], 'ColorbarLabel', 'am', 'Title', 'Activation map over power Doppler');
+CBVA_MIP = squeeze(max(CBVA, [], 1)).';
+am_rCBVrs_MIP = squeeze(max(am_rCBVrs_TA(yrange, :, :), [], 1)).';
+r_rCBVrs_MIP = squeeze(max(r_rCBVrs_TA(yrange, :, :), [], 1)).';
+% rt = 0.5; % r threshold
+overlayActivationMap2D(fliplr(PDIA_MIP), fliplr(am_rCBVrs_MIP), x_mm, z_mm, 'Mask', fliplr(am_rCBVrs_MIP) > rt, 'Alpha', 0.7, 'AmapClim', [min(am_rCBVrs_TA, [], 'all'), max(am_rCBVrs_TA, [], 'all')], 'ColorbarLabel', 'am', 'Title', 'Activation map over power Doppler');
+overlayActivationMap2D(fliplr(PDIA_MIP), fliplr(r_rCBVrs_MIP), x_mm, z_mm, 'Mask', fliplr(r_rCBVrs_MIP) > rt, 'Alpha', 0.7, 'AmapClim', [0, max(r_rCBVrs_TA, [], 'all')], 'ColorbarLabel', 'r', 'Title', 'Correlation map over power Doppler');
 
 %% vUS trial averaging and correlation
 vUSrs = permute(interp1(sfCenters(1:size(VallSF_RCA{3}, 4)), permute(VallSF_RCA{3}, [4, 1, 2, 3]), stimTimestamps(1):1/rr:stimTimestamps(end), "linear", "extrap"), [2, 3, 4, 1]);
@@ -468,19 +491,24 @@ dataTypes.PDI = PDIT;
 % dataTypes.CDI = CDIallSF;
 % dataTypes.vUS_SG = VallSF_SG;
 % dataTypes.vUS_RCA = VallSF_RCA;
-assert(size(PDIT{3}, 4) == numel(TD.sfStarts), 'Number of superframes in the data (%d) doesn''t match the RF time tags (%d)', size(PDIT{3}, 4), numel(TD.sfStarts))
+% assert(size(PDIT{3}, 4) == numel(TD.sfStarts), 'Number of superframes in the data (%d) doesn''t match the RF time tags (%d)', size(PDIT{3}, 4), numel(TD.sfStarts))
+assert(size(PDIT, 4) == numel(TD.sfStarts), 'Number of superframes in the data (%d) doesn''t match the RF time tags (%d)', size(PDIT, 4), numel(TD.sfStarts))
 
 % Peri-stimulus average of each trial, interpolated onto a common time grid (percent change for PDI, difference from baseline for the signed types)
 preTime = min(5, delay_s); % Baseline duration before the stim onset [s] (limited by the time available before the first trial)
 postTime = P.apis.seq_length_s - delay_s; % Time after the stim onset [s]; through the end of the trial
-[evoked, tGrid, evokedInfo] = periStimulusAverage(dataTypes, TD.sfStarts, TD.stimOnsetTimestamps, ...
-    'SFWidth', sfWidth, 'Pre', preTime, 'Post', postTime, ...
+% [evoked, tGrid, evokedInfo] = periStimulusAverage(dataTypes, TD.sfStarts, TD.stimOnsetTimestamps, ...
+%     'SFWidth', sfWidth, 'Pre', preTime, 'Post', postTime, ...
+%     'Normalize', struct('PDI', 'percent', 'default', 'diff'));
+[evoked, tGrid, evokedInfo] = periStimulusAverage(dataTypes, sliceStarts, TD.stimOnsetTimestamps, ...
+    'SFWidth', sliceWidth, 'Pre', preTime, 'Post', postTime, ...
     'Normalize', struct('PDI', 'percent', 'default', 'diff'));
 % evoked.PDI{3} is (x, y, z, # peri-stimulus time points); evokedInfo.sem has the standard error across trials
 
 % GLM: HRF-convolved stim at the DAQ rate, window-averaged over each superframe. Betas in percent change for PDI
 % The acquisition can run past the end of the stim recording (the protocol is over, so the stim is off): pad with 'off' so those superframes are used
-nPad = ceil((TD.sfStarts(end) + sfWidth) * P.daqrate) - numel(cleanStim);
+% nPad = ceil((TD.sfStarts(end) + sfWidth) * P.daqrate) - numel(cleanStim);
+nPad = ceil((sliceStarts(end) + sliceWidth) * P.daqrate) - numel(cleanStim);
 cleanStimPadded = [cleanStim; zeros(max(nPad, 0), 1)];
 hrfPeak = 1; % HRF peak time [s]. The air puff response is fast: in 09-22-2026 AZ07, activation (z-scores) was strongest for peaks of 0.5-1 s, and much weaker for 3 s. Worth sweeping per dataset
 [glmRes, glmInfo] = glmActivationMap(dataTypes, TD.sfStarts, cleanStimPadded, ...

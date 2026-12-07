@@ -5,7 +5,8 @@ rt = 0.1; % r threshold
 PDIA_MIP = squeeze(max(PDIA, [], 1)).';
 am_rPDIrs_MIP = squeeze(max(am_rPDIrs_TA, [], 1)).';
 % overlayActivationMap2D(fliplr(PDIA_MIP), fliplr(am_rPDIrs_MIP), x_mm, z_mm, 'Mask', fliplr(am_rPDIrs_MIP) > rt, 'Alpha', 0.7, 'AmapClim', [min(am_rPDIrs_TA, [], 'all'), max(am_rPDIrs_TA, [], 'all')], 'ColorbarLabel', 'am', 'Title', 'Activation map over power Doppler');
-overlayActivationMap2D(PDIA_MIP, am_rPDIrs_MIP, x_mm, z_mm, 'Mask', am_rPDIrs_MIP > rt, 'Alpha', 0.7, 'AmapClim', [min(am_rPDIrs_TA, [], 'all'), max(am_rPDIrs_TA, [], 'all')], 'ColorbarLabel', 'am', 'Title', 'Activation map over power Doppler');
+% overlayActivationMap2D(PDIA_MIP, am_rPDIrs_MIP, x_mm, z_mm, 'Mask', am_rPDIrs_MIP > rt, 'Alpha', 0.7, 'AmapClim', [min(am_rPDIrs_TA, [], 'all'), max(am_rPDIrs_TA, [], 'all')], 'ColorbarLabel', 'am', 'Title', 'Activation map over power Doppler');
+overlayActivationMap2D(PDIA_MIP, am_rPDIrs_MIP, x_mm, z_mm, 'Mask', am_rPDIrs_MIP > rt, 'Alpha', 0.7, 'AmapClim', [0, max(am_rPDIrs_TA, [], 'all')], 'ColorbarLabel', 'am', 'Title', 'Activation map over power Doppler');
 coronal_mask = roipoly; % manually define the ROI
 % figure; imagesc(coronal_mask)
 coronal_mask_3D = repmat(permute(coronal_mask, [3, 2, 1]), xp, 1, 1);
@@ -14,7 +15,8 @@ coronal_mask_3D = repmat(permute(coronal_mask, [3, 2, 1]), xp, 1, 1);
 PDIA_MIP = squeeze(max(PDIA, [], 2)).';
 am_rPDIrs_MIP = squeeze(max(am_rPDIrs_TA, [], 2)).';
 % overlayActivationMap2D(fliplr(PDIA_MIP), fliplr(am_rPDIrs_MIP), x_mm, z_mm, 'Mask', fliplr(am_rPDIrs_MIP) > rt, 'Alpha', 0.7, 'AmapClim', [min(am_rPDIrs_TA, [], 'all'), max(am_rPDIrs_TA, [], 'all')], 'ColorbarLabel', 'am', 'Title', 'Activation map over power Doppler');
-overlayActivationMap2D(PDIA_MIP, am_rPDIrs_MIP, x_mm, z_mm, 'Mask', am_rPDIrs_MIP > rt, 'Alpha', 0.7, 'AmapClim', [min(am_rPDIrs_TA, [], 'all'), max(am_rPDIrs_TA, [], 'all')], 'ColorbarLabel', 'am', 'Title', 'Activation map over power Doppler');
+% overlayActivationMap2D(PDIA_MIP, am_rPDIrs_MIP, x_mm, z_mm, 'Mask', am_rPDIrs_MIP > rt, 'Alpha', 0.7, 'AmapClim', [min(am_rPDIrs_TA, [], 'all'), max(am_rPDIrs_TA, [], 'all')], 'ColorbarLabel', 'am', 'Title', 'Activation map over power Doppler');
+overlayActivationMap2D(PDIA_MIP, am_rPDIrs_MIP, x_mm, z_mm, 'Mask', am_rPDIrs_MIP > rt, 'Alpha', 0.7, 'AmapClim', [0, max(am_rPDIrs_TA, [], 'all')], 'ColorbarLabel', 'am', 'Title', 'Activation map over power Doppler');
 sagittal_mask = roipoly; % manually define the ROI
 % figure; imagesc(sagittal_mask)
 sagittal_mask_3D = repmat(permute(sagittal_mask, [2, 3, 1]), 1, yp, 1);
@@ -30,11 +32,12 @@ axial_mask_3D = repmat(permute(axial_mask, [2, 1, 3]), 1, 1, zp);
 
 mask_3D = logical(coronal_mask_3D .* sagittal_mask_3D .* axial_mask_3D);
 % volumeViewer(mask_3D)
+% voxelTimeseriesGUI(rPDIrs_TA, mask_3D, 'Colormap', 'turbo')
 
 %% Get timecourse
 numPtsUSI = size(PDIrs_TA, fDim);
 % Calculate the timecourse from the average within that ROI
-roi_rPDIrs_TA = zeros(size(rPDIrs_TA, 3), 1);
+roi_rPDIrs_TA = zeros(size(rPDIrs_TA, fDim), 1);
 % repmat(roi_mask, [1, 1, stim_pattern.trial_duration])
 for ti = 1:numPtsUSI
     % for ti = 1
