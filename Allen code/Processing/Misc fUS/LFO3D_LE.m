@@ -326,7 +326,7 @@ cwtOutput = "complex";     % "complex" (phase kept) | "abs" | "abs2"; abs is ~2x
 
 [PDI_rs_scalogram, faxis_cwt] = scalogram_accel(PDIT_rs, fs_rs, fLow, fHigh, cwtOutput);
 
-voxelSpectrogramGUI(PDI_rs_scalogram, PDIA.^0.5, 'Time', t_rs, 'Freq', faxis_cwt, 'Colormap', 'turbo')
+voxelSpectrogramGUI(PDI_rs_scalogram, PDIA.^0.5, 'Time', t_rs, 'Freq', faxis_cwt, 'Colormap', 'turbo', 'Timecourse', PDIT_rs)
 
 % useGPU    = gpuDeviceCount > 0;
 % chunkSize = 5000;      % voxels per batch; lower this if the GPU/RAM runs out
@@ -418,8 +418,8 @@ rCBVT = (CBVT - mean(CBVT, fDim))./ mean(CBVT, fDim); % Relative change in CBV v
 
 [CBV_scalogram, faxis_cwt] = scalogram_accel(CBVT, chunkRate, fLow, fHigh, cwtOutput); % faxis_cwt: CWT frequency axis [Hz]
 [rCBV_scalogram, faxis_cwt] = scalogram_accel(rCBVT, chunkRate, fLow, fHigh, cwtOutput); % faxis_cwt: CWT frequency axis [Hz]
-voxelSpectrogramGUI(CBV_scalogram, CBVA, 'Freq', faxis_cwt, 'Colormap', 'turbo')
-voxelSpectrogramGUI(rCBV_scalogram, CBVA, 'Freq', faxis_cwt, 'Colormap', 'turbo')
+voxelSpectrogramGUI(CBV_scalogram, CBVA, 'Freq', faxis_cwt, 'Colormap', 'turbo', 'Timecourse', CBVT)
+voxelSpectrogramGUI(rCBV_scalogram, CBVA, 'Freq', faxis_cwt, 'Colormap', 'turbo', 'Timecourse', rCBVT)
 
 %% Make a spectrogram of PDI
 vs = [length(voxelRange{1}), length(voxelRange{2}), length(voxelRange{3})]; % Volume size [voxels]
@@ -444,15 +444,62 @@ figure; imagesc(sfStarts(1:nw), faxis, abs(squeeze(s(40, 40, 40, :, :)))'); axis
 %% Inspect the spectrogram per voxel
 % voxelSpectrogramGUI(s, PDIA{3}.^0.5, 'Time', sfStarts(1:nw), 'Freq', faxis, 'Colormap', 'turbo')
 % voxelSpectrogramGUI(PDI_scalogram, PDIA{3}.^0.5, 'Time', sfStarts, 'Freq', faxis, 'Colormap', 'turbo')
-voxelSpectrogramGUI(PDI_scalogram, PDIA.^0.5, 'Time', chunkCenters, 'Freq', faxis, 'Colormap', 'turbo')
-voxelSpectrogramGUI(CBV_scalogram, CBVA, 'Time', chunkCenters, 'Freq', faxis, 'Colormap', 'turbo')
+voxelSpectrogramGUI(PDI_scalogram, PDIA.^0.5, 'Time', chunkCenters, 'Freq', faxis, 'Colormap', 'turbo', 'Timecourse', PDIT)
+voxelSpectrogramGUI(CBV_scalogram, CBVA, 'Time', chunkCenters, 'Freq', faxis, 'Colormap', 'turbo', 'Timecourse', CBVT)
+
+%% Extract individual vessels
+% CBVA is computed above. To run this section on its own, load it (first save it
+% with: save([PDpath, 'PDIA_CBVA.mat'], 'PDIA', 'CBVA'))
+if ~exist('CBVA', 'var')
+    load([PDpath, 'PDIA_CBVA.mat'], 'PDIA', 'CBVA')
+end
+
+voxelSizeMm = abs([median(diff(x_mm)), median(diff(y_mm)), median(diff(z_mm))]); % [x, y, z] voxel size [mm]
+
+% Parameters tuned on the 11-20-2026 AZ07 dataset (see extractVessels3D.m).
+% 'Threshold' is the main knob: 0.6 finds more vessels, with more false positives.
+% (Previous call: vesselAngle3D(CBVA, 1:0.5:5, [1 1 1], 0.5, true, 0.01, 1, 3))
+[vessels, ves_info] = extractVessels3D(CBVA, voxelSizeMm, 'LocalNormMm', 1.15, 'Gamma', 1, ...
+    'SigmasMm', 0.075:0.025:0.2, 'Tau', 0.75, 'Threshold', 0.7, ...
+    'MinBranchMm', 0.4, 'MinLengthMm', 0.4, 'MinContrast', 1.2);
+vesselness = ves_info.vesselness;
+vesselMask = ves_info.vesselMask;
+fprintf('%d vessels detected\n', numel(vessels))
+
+figure; imagesc(squeeze(max(vesselness, [], 1))'); colormap parula; colorbar; title('Vesselness probability')
+
+% Browse the vessels in 3D
+vesselBrowserGUI(vessels, CBVA, 'Coords', {x_mm, y_mm, z_mm})
 
 %% Plot the phase of each voxel, averaged over some frequency band
 % Average after taking the angle
 test = squeeze(PDI_rs_scalogram(29, 40, 17, :, :));
 a = angle(test);
 
-figure; imagesc(t_rs, faxis_cwt, a.')
+figure; plotScalogramPhase(t_rs, faxis_cwt, a)
+
+%% Go through 'vessels' as detected by the vesselness filter and get the average phase
+
+vesselInd = 27;
+tempCoords = vessels(vesselInd).coordsDim123;
+tempStart = tempCoords(1, :);
+tempEnd = tempCoords(end, :);
+tempPhaseStart = angle(squeeze(PDI_rs_scalogram(tempStart(1), tempStart(2), tempStart(3), :, :)));
+tempPhaseEnd = angle(squeeze(PDI_rs_scalogram(tempEnd(1), tempEnd(2), tempEnd(3), :, :)));
+
+tempPhaseStart_ur = unwrap(angle(squeeze(PDI_rs_scalogram(tempStart(1), tempStart(2), tempStart(3), :, :))));
+tempPhaseEnd_ur = unwrap(angle(squeeze(PDI_rs_scalogram(tempEnd(1), tempEnd(2), tempEnd(3), :, :))));
+
+
+figure; plotScalogramPhase(t_rs, faxis_cwt, tempPhaseStart)
+figure; plotScalogramPhase(t_rs, faxis_cwt, tempPhaseEnd)
+
+f_ind = find(double(faxis_cwt) <= 0.1); f_ind = f_ind(1);
+
+tempDiff = (tempPhaseStart_ur - tempPhaseEnd_ur); % Phase difference between the start and end point
+% figure; plot(tempDiff) % Plot phase difference at the frequency corresponding to f_ind
+figure; plotScalogramPhase(t_rs, faxis_cwt, tempDiff); title("Difference in unwrapped phase for start and end of vessel #" + num2str(vesselInd))
+
 %% Plot peak frequency (per voxel) over time
 % Peak frequency = the CWT frequency with the largest scalogram magnitude, at each voxel and time point.
 % NOTE: use the CWT frequency axis (faxis_cwt, from scalogram_accel), NOT 'faxis', which the

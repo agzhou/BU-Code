@@ -330,7 +330,7 @@ else
         % voxelTimeseriesGUI(g1_avg, unstackData(voxel_quality, PP), 'ComplexMode', 'abs', 'Colormap', 'turbo')
     
         % Another mask
-        temp_g1_tau1_mask = squeeze(abs(g1_exp(:, t1i))) > 0.2; % Note: this does not account for the static component
+        temp_g1_tau1_mask = squeeze(abs(g1_exp(:, t1i))) > 0.25; % Note: this does not account for the static component
         % volumeViewer(unstackData(temp_g1_tau1_mask, PP))
         % voxelTimeseriesGUI(g1_avg, unstackData(temp_g1_tau1_mask, PP), 'ComplexMode', 'abs', 'Colormap', 'turbo')
     
