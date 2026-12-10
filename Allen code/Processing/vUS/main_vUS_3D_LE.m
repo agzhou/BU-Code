@@ -320,19 +320,20 @@ else
         % for the best p0 ****
         
         % Set parameters for findTauDecayed.m
-        fp.absolute_tau_ss_cutoff_s = 10e-3;
-        fp.too_fast_decay_s = 2e-3;
+        fp.absolute_tau_ss_cutoff_s = 30e-3;
+        fp.too_fast_decay_s = 5e-3;
     
         % Adaptively find the tau range to fit over for each pixel, and another
         % quality mask
-        [tau_decayed_ind, voxel_quality] = findTauDecayed(g1_exp, tau, t1i, fp.absolute_tau_ss_cutoff_s, fp.too_fast_decay_s);
+        % [tau_decayed_ind, voxel_quality] = findTauDecayed(g1_exp, tau, t1i, fp.absolute_tau_ss_cutoff_s, fp.too_fast_decay_s);
+        [tau_decayed_ind, voxel_quality] = findTauDecayed(g1_exp, tau, t1i, fp.absolute_tau_ss_cutoff_s, fp.too_fast_decay_s, PP); % For testing
         % volumeViewer(unstackData(voxel_quality, PP))
-        % voxelTimeseriesGUI(g1_avg, unstackData(voxel_quality, PP), 'ComplexMode', 'abs', 'Colormap', 'turbo')
+        % voxelTimeseriesGUI(g1_avg, unstackData(voxel_quality, PP), 'ComplexMode', 'abs', 'Colormap', 'gray')
     
         % Another mask
         temp_g1_tau1_mask = squeeze(abs(g1_exp(:, t1i))) > 0.25; % Note: this does not account for the static component
         % volumeViewer(unstackData(temp_g1_tau1_mask, PP))
-        % voxelTimeseriesGUI(g1_avg, unstackData(temp_g1_tau1_mask, PP), 'ComplexMode', 'abs', 'Colormap', 'turbo')
+        % voxelTimeseriesGUI(g1_avg, unstackData(temp_g1_tau1_mask, PP), 'ComplexMode', 'abs', 'Colormap', 'gray')
     
         temp_g1_tau2_mask = squeeze(abs(g1_exp(:, t1i + 1))) > 0.15; % Note: this does not account for the static component
         % volumeViewer(unstackData(temp_g1_tau2_mask, PP))
@@ -363,7 +364,7 @@ else
         maskToUse = voxel_quality & tempMask;
 
         % volumeViewer(double(unstackData(maskToUse, PP)))
-        voxelTimeseriesGUI(g1_avg, unstackData(maskToUse, PP), 'ComplexMode', 'abs', 'Colormap', 'gray')
+        voxelTimeseriesGUI(g1_avg, unstackData(maskToUse, PP), 'ComplexMode', 'abs', 'Colormap', 'gray', 'Time', tau)
 
         maskToUseTrueInds = find(maskToUse).'; % indices where maskTouse is true
         

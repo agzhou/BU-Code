@@ -37,7 +37,8 @@ function [tau_decayed_ind, voxel_quality] = findTauDecayed(g1, tau, tau1_ind, ab
     % Get some parameters and stuff used downstream
     nTau = length(tau); % # of time lags provided
     ag1 = abs(g1); % Get magnitude
-    ag1_smoothed = movmean(ag1, 3, 2); % Smooth the |g1| over time a little
+    % ag1_smoothed = movmean(ag1, 3, 2); % Smooth the |g1| over time a little
+    ag1_smoothed = ag1; % Testing - don't smooth
 
     % Convert cutoffs/thresholds to indices
     absolute_tau_ss_cutoff_ind = find(tau >= absolute_tau_ss_cutoff_s, 1, 'first');
@@ -77,9 +78,10 @@ function [tau_decayed_ind, voxel_quality] = findTauDecayed(g1, tau, tau1_ind, ab
     tau_decayed_ind = min(tau_decayed_ind_1, tau_decayed_ind_2); % Take the minimum of guesses #1 and #2
 
     % Check for bad voxels --> the decay is too fast
-    voxel_quality = tau_decayed_ind >= too_fast_decay_s_ind;
+    voxel_quality = tau_decayed_ind >= too_fast_decay_s_ind & min(ag1_smoothed(:, 1:too_fast_decay_s_ind), [], 2) > min(0.1, 0.2.*ag1_smoothed(:, 1))& ag1_smoothed(:, 1) > 0.1;
 
     % Compensate for the tau cropping
     tau_decayed_ind = tau_decayed_ind + (tau1_ind - 1);
     
+    % voxelTimeseriesGUI(unstackData(g1, PP), unstackData(voxel_quality, PP), 'ComplexMode', 'abs', 'Colormap', 'gray', 'Time', tau)
 end
