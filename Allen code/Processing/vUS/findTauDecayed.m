@@ -60,10 +60,12 @@ function [tau_decayed_ind, voxel_quality] = findTauDecayed(g1, tau, tau1_ind, ab
         end
     end
     
-    % Second metric: when the |g1| decays to 10% of its initial value at
+    % Second metric: when the |g1| decays to 10% of its (initial value - steady state value) at
     %                tau = tau1
     % ag1_decay_threshold = max(0.1 .* ag1(:, 1), ones(numVoxels, 1).*0.05); % tau1 is at index 1, since it was all cropped earlier in the function
-    ag1_decay_threshold = max(0.1 .* ag1(:, 1), ag1_ss + 0.05); % tau1 is at index 1, since it was all cropped earlier in the function
+    % Threshold below which, if the g1 decays below this value before
+    % too_fast_decay_s, flag it as bad.
+    ag1_decay_threshold = max(ag1_ss + 0.1 .* ( ag1(:, 1) - ag1_ss ), ag1_ss + 0.05); % tau1 is at index 1, since it was all cropped earlier in the function
     tau_decayed_ind_2 = ones(numVoxels, 1);
     for vi = 1:numVoxels
         temp = find(ag1_smoothed(vi, :) <= ag1_decay_threshold(vi), 1, 'first');
@@ -75,10 +77,23 @@ function [tau_decayed_ind, voxel_quality] = findTauDecayed(g1, tau, tau1_ind, ab
         end
     end
 
+    % Do it separately for voxel_quality
+    ag1_decay_threshold_vq = max(ag1_ss + 0.33 .* ( ag1(:, 1) - ag1_ss ), ag1_ss + 0.05); % tau1 is at index 1, since it was all cropped earlier in the function
+    tau_decayed_ind_vq = ones(numVoxels, 1);
+    for vi = 1:numVoxels
+        temp = find(ag1_smoothed(vi, :) <= ag1_decay_threshold_vq(vi), 1, 'first');
+
+        if ~isempty(temp) % Only store the index if the condition is ever met - should never need this if statement, but just in case...
+            tau_decayed_ind_vq(vi) = temp;
+            % else
+            %     disp(vi)
+        end
+    end
+
     tau_decayed_ind = min(tau_decayed_ind_1, tau_decayed_ind_2); % Take the minimum of guesses #1 and #2
 
-    % Check for bad voxels --> the decay is too fast
-    voxel_quality = tau_decayed_ind >= too_fast_decay_s_ind & min(ag1_smoothed(:, 1:too_fast_decay_s_ind), [], 2) > min(0.1, 0.2.*ag1_smoothed(:, 1))& ag1_smoothed(:, 1) > 0.1;
+    % Check for bad voxels --> the decay is too fast. voxel_quality is a mask of voxels to KEEP
+    voxel_quality = tau_decayed_ind_vq >= too_fast_decay_s_ind & min(ag1_smoothed(:, 1:too_fast_decay_s_ind), [], 2) > min(0.1, 0.2.*ag1_smoothed(:, 1)) & ag1_smoothed(:, 1) > 0.1;
 
     % Compensate for the tau cropping
     tau_decayed_ind = tau_decayed_ind + (tau1_ind - 1);
