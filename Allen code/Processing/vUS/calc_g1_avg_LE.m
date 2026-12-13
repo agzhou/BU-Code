@@ -15,7 +15,20 @@ if ~exist('P', 'var')
 end
 
 %% Define blocks to use
-blocksToUse = 1:numBlocks;
+
+% Prompt for parameter user input
+if ~exist('numBlocks', 'var')
+    filesToFitPrompt = {'Start block', 'End block'};
+    filesToFitDefaults = {'1', ''};
+    filesToFitUserInput = inputdlg(filesToFitPrompt, 'Input Parameters', 1, filesToFitDefaults);
+    startBlock = str2double(filesToFitUserInput{1});
+    endBlock = str2double(filesToFitUserInput{2});
+    clearvars filesToFitPrompt filesToFitDefaults filesToFitUserInput
+    numBlocks = endBlock - startBlock + 1;
+end
+
+% blocksToUse = 1:numBlocks;
+blocksToUse = startBlock:endBlock;
 blockFilenames = {};
 if isfield(P, 'fsFileName') % If FastSave was used, indices start from 0
     fileOffset = 0;
