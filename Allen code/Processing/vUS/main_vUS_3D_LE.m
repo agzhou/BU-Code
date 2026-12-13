@@ -690,6 +690,19 @@ toc
 %% Load and fit each individual superframe, with some parameters constrained by what the superframe average fit suggests
 % (NOT CELL VERSION)
 
+% Solver for the fits in this section (single-Gaussian, RCA and combined models):
+%   'batched': fitBatchedLM.m, with the GPU/precision settings saved in fit_sfa's opts
+%   'mex':     fitVusMex.m, compiled multithreaded CPU solver, much faster, same model, bounds, window and
+%              start point. It also returns R2 / R2_adj / AIC, so the model curves are not evaluated
+%              in MATLAB. Run build_vus_fit_mex once first (needs a C++ compiler and an AVX-512 CPU)
+% perFrameFitter = 'batched';
+perFrameFitter = 'mex';
+if ~any(strcmp(perFrameFitter, {'batched', 'mex'}))
+    error('perFrameFitter must be ''batched'' or ''mex''.')
+elseif strcmp(perFrameFitter, 'mex') && exist('vus_fit_mex', 'file') ~= 3
+    error('vus_fit_mex is not compiled. Run build_vus_fit_mex once, then rerun this section.')
+end
+
 % Prompt for parameter user input
 if ~exist('numBlocks', 'var')
     filesToFitPrompt = {'Start block', 'End block'};
@@ -810,7 +823,12 @@ for bi = 1:length(blocksToUse)
         fit_SG.opts   = fit_sfa.fit_SG.opts;
         % fit_SG.opts = struct('window', tau_decayed_ind(maskToUseTrueInds), 't1i', 2, 'jacobian', 'analytic', 'xscale', fit_SG.xscale);
         fit_SG.x0   = fit_sfa.fit_SG.x0; fit_SG.x0(:, 2) = Vz0(maskToUseTrueInds);% Use the same initial values, except for the phase-based Vz0
-        [fit_SG.x, fit_SG.cost, ~, fit_SG.conv] = fitBatchedLM(fit_SG.model, fit_SG.x0, g1_exp(maskToUseTrueInds, :), fit_SG.lb, fit_SG.ub, fit_SG.opts);    
+        if strcmp(perFrameFitter, 'mex')
+            [fit_SG.x, fit_SG.cost, ~, fit_SG.conv, st] = fitVusMex('SG', fit_SG.x0, g1_exp(maskToUseTrueInds, :), fit_SG.lb, fit_SG.ub, fit_SG.opts, tau, PP.k0, sigma_SG, s, w);
+            fit_SG.R2 = st.R2; fit_SG.R2_adj = st.R2_adj; fit_SG.AIC = st.AIC;
+        else
+            [fit_SG.x, fit_SG.cost, ~, fit_SG.conv] = fitBatchedLM(fit_SG.model, fit_SG.x0, g1_exp(maskToUseTrueInds, :), fit_SG.lb, fit_SG.ub, fit_SG.opts);
+        end
         % [fit_SG.x, fit_SG.cost] = vUS_3D_quad_fitBatched(g1_exp{j}(maskToUseTrueInds,:), tau_decayed_ind(maskToUseTrueInds), Vz0(maskToUseTrueInds), tau, PP.k0, sigma_SG, fit_SG.lb, fit_SG.ub);
         [fit_SG] = storeFitParams(fit_SG, fpn_SG, fit_SG.x, maskToUseTrueInds, PP); % Store/parse fitted parameters
         fit_SG.v = sqrt(fit_SG.v_tgp.^2 + fit_SG.v_zgp.^2);
@@ -832,7 +850,12 @@ for bi = 1:length(blocksToUse)
         % fit_RCA.opts   = struct('window', tau_decayed_ind(maskToUseTrueInds), 't1i', 2, 'jacobian', 'analytic', 'xscale', fit_RCA.xscale);
         % fit_RCA.x0   = [Vt0(maskToUseTrueInds), Vt0(maskToUseTrueInds), Vz0(maskToUseTrueInds), ones(fit_sfa.nv, 1), zeros(fit_sfa.nv, 1), 2.5*ones(fit_sfa.nv,1 ), 0.7 .*ones(fit_sfa.nv, 1)];
         fit_RCA.x0 = fit_sfa.fit_RCA.x0; fit_RCA.x0(:, 3) = Vz0(maskToUseTrueInds);
-        [fit_RCA.x, fit_RCA.cost, ~, fit_RCA.conv] = fitBatchedLM(fit_RCA.model, fit_RCA.x0, g1_exp(maskToUseTrueInds, :), fit_RCA.lb, fit_RCA.ub, fit_RCA.opts);
+        if strcmp(perFrameFitter, 'mex')
+            [fit_RCA.x, fit_RCA.cost, ~, fit_RCA.conv, st] = fitVusMex('RCA', fit_RCA.x0, g1_exp(maskToUseTrueInds, :), fit_RCA.lb, fit_RCA.ub, fit_RCA.opts, tau, PP.k0, sigma_RCA, s, w);
+            fit_RCA.R2 = st.R2; fit_RCA.R2_adj = st.R2_adj; fit_RCA.AIC = st.AIC;
+        else
+            [fit_RCA.x, fit_RCA.cost, ~, fit_RCA.conv] = fitBatchedLM(fit_RCA.model, fit_RCA.x0, g1_exp(maskToUseTrueInds, :), fit_RCA.lb, fit_RCA.ub, fit_RCA.opts);
+        end
         [fit_RCA] = storeFitParams(fit_RCA, fpn_RCA, fit_RCA.x, maskToUseTrueInds, PP); % Store/parse fitted parameters
         fit_RCA.v = sqrt(fit_RCA.v_xgp.^2 + fit_RCA.v_ygp.^2 + fit_RCA.v_zgp.^2);
         % toc
@@ -853,7 +876,12 @@ for bi = 1:length(blocksToUse)
         % fit_C.opts = struct('window', tau_decayed_ind(maskToUseTrueInds), 't1i', t1i, 'jacobian', 'analytic', 'xscale', fit_C.xscale);
         fit_C.opts = fit_sfa.fit_C.opts;
         % tic
-        [fit_C.x, fit_C.cost, ~, fit_C.conv] = fitBatchedLM(fit_C.model, fit_C.x0, g1_exp(maskToUseTrueInds, :), fit_C.lb, fit_C.ub, fit_C.opts);
+        if strcmp(perFrameFitter, 'mex')
+            [fit_C.x, fit_C.cost, ~, fit_C.conv, st] = fitVusMex('C', fit_C.x0, g1_exp(maskToUseTrueInds, :), fit_C.lb, fit_C.ub, fit_C.opts, tau, PP.k0, [], [], []);
+            fit_C.R2 = st.R2; fit_C.R2_adj = st.R2_adj; fit_C.AIC = st.AIC;
+        else
+            [fit_C.x, fit_C.cost, ~, fit_C.conv] = fitBatchedLM(fit_C.model, fit_C.x0, g1_exp(maskToUseTrueInds, :), fit_C.lb, fit_C.ub, fit_C.opts);
+        end
         [fit_C] = storeFitParams(fit_C, fpn_C, fit_C.x, maskToUseTrueInds, PP); % Store/parse fitted parameters
         % toc
            
@@ -875,26 +903,28 @@ for bi = 1:length(blocksToUse)
         % 
         %     end
         % end
-        [g1_model_SG_stacked, ~] = vUS_3D_quad_batchModel(fit_SG.x .', tau, PP.k0, sigma_SG, s, w);
-        [g1_model_RCA_stacked, ~] = vUS_3D_quad_RCA_xy_batchModel(fit_RCA.x .', tau, PP.k0, sigma_RCA, s, w); % Calculates for only the fitted pixels
-        [g1_model_C_stacked, ~] = vUS_3D_combined_batchModel(fit_C.x .', tau, PP.k0);
+        if strcmp(perFrameFitter, 'batched')   % 'mex' already filled R2, R2_adj and AIC above
+            [g1_model_SG_stacked, ~] = vUS_3D_quad_batchModel(fit_SG.x .', tau, PP.k0, sigma_SG, s, w);
+            [g1_model_RCA_stacked, ~] = vUS_3D_quad_RCA_xy_batchModel(fit_RCA.x .', tau, PP.k0, sigma_RCA, s, w); % Calculates for only the fitted pixels
+            [g1_model_C_stacked, ~] = vUS_3D_combined_batchModel(fit_C.x .', tau, PP.k0);
     
-        % Calculate fitting quality metrics
-        tau_mask = (fit_sfa.t1i:nTau);
-        fit_SG.R2 = calcR2(g1_model_SG_stacked(tau_mask, :).', g1_exp(maskToUseTrueInds, tau_mask), 2);
-        fit_RCA.R2 = calcR2(g1_model_RCA_stacked(tau_mask, :).', g1_exp(maskToUseTrueInds, tau_mask), 2);
-        fit_C.R2 = calcR2(g1_model_C_stacked(tau_mask, :).', g1_exp(maskToUseTrueInds, tau_mask), 2);
+            % Calculate fitting quality metrics
+            tau_mask = (fit_sfa.t1i:nTau);
+            fit_SG.R2 = calcR2(g1_model_SG_stacked(tau_mask, :).', g1_exp(maskToUseTrueInds, tau_mask), 2);
+            fit_RCA.R2 = calcR2(g1_model_RCA_stacked(tau_mask, :).', g1_exp(maskToUseTrueInds, tau_mask), 2);
+            fit_C.R2 = calcR2(g1_model_C_stacked(tau_mask, :).', g1_exp(maskToUseTrueInds, tau_mask), 2);
         
-        fit_SG.R2_adj = calcR2_adj(g1_model_SG_stacked(tau_mask, :).', g1_exp(maskToUseTrueInds, tau_mask), 2, numel(fpn_SG));
-        fit_RCA.R2_adj = calcR2_adj(g1_model_RCA_stacked(tau_mask, :).', g1_exp(maskToUseTrueInds, tau_mask), 2, numel(fpn_RCA));
-        fit_C.R2_adj = calcR2_adj(g1_model_C_stacked(tau_mask, :).', g1_exp(maskToUseTrueInds, tau_mask), 2, numel(fpn_C));
+            fit_SG.R2_adj = calcR2_adj(g1_model_SG_stacked(tau_mask, :).', g1_exp(maskToUseTrueInds, tau_mask), 2, numel(fpn_SG));
+            fit_RCA.R2_adj = calcR2_adj(g1_model_RCA_stacked(tau_mask, :).', g1_exp(maskToUseTrueInds, tau_mask), 2, numel(fpn_RCA));
+            fit_C.R2_adj = calcR2_adj(g1_model_C_stacked(tau_mask, :).', g1_exp(maskToUseTrueInds, tau_mask), 2, numel(fpn_C));
         
-        fit_SG.AIC = calcAIC(g1_model_SG_stacked(tau_mask, :).', g1_exp(maskToUseTrueInds, tau_mask), 2, numel(fpn_SG));
-        fit_RCA.AIC = calcAIC(g1_model_RCA_stacked(tau_mask, :).', g1_exp(maskToUseTrueInds, tau_mask), 2, numel(fpn_RCA));
-        fit_C.AIC = calcAIC(g1_model_C_stacked(tau_mask, :).', g1_exp(maskToUseTrueInds, tau_mask), 2, numel(fpn_C));
+            fit_SG.AIC = calcAIC(g1_model_SG_stacked(tau_mask, :).', g1_exp(maskToUseTrueInds, tau_mask), 2, numel(fpn_SG));
+            fit_RCA.AIC = calcAIC(g1_model_RCA_stacked(tau_mask, :).', g1_exp(maskToUseTrueInds, tau_mask), 2, numel(fpn_RCA));
+            fit_C.AIC = calcAIC(g1_model_C_stacked(tau_mask, :).', g1_exp(maskToUseTrueInds, tau_mask), 2, numel(fpn_C));
+        end
     
         % Save fit results
-        save([PDpath, 'fit_results_chunk-', num2str((bi - 1)*size(g1_block, 5) + ci)], 'fit_SG', 'fit_RCA', 'fit_C', 'Vz0', 'Vt0', 'bi', 'ci')
+        save([PDpath, 'fit_results_chunk-', num2str((bi - 1)*size(g1_block, 5) + ci)], 'fit_SG', 'fit_RCA', 'fit_C', 'Vz0', 'Vt0', 'bi', 'ci', 'perFrameFitter')
         % voxelTimeseriesGUI({g1, unstackData(g1_model_RCA_stacked, PP)}, fit_RCA.v, 'ComplexMode', 'abs', 'Colormap', 'jet')
         clearvars fit_SG fit_RCA fit_C g1 g1_exp
         
