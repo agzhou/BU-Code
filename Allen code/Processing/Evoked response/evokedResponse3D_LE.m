@@ -183,51 +183,39 @@ save([TDsavepath, 'TD.mat'], 'TD')
 % (NO CELL VERSION)
 fDim = 4;
 
-PDIT = []; % PDI across time
-% CDIallSF = [];
+% Load PDI and the CBV index in one pass through the block files, into preallocated arrays (growing them with cat
+% copies everything at every block, which took longer than reading the files)
+nWindows = numel(sliceStarts); % Total number of windows in these blocks (from getSliceTiming_LE)
+nLoaded = 0;
 for bi = 1:length(blocksToUse)
 
     disp("Loading block " + num2str(blocksToUse(bi)))
-    load([PDpath, blockFilenames{bi}], 'PDI')
-    PDIT = cat(fDim, PDIT, PDI);
-    % CDIallSF = cat(fDim, CDIallSF, CDI);
+    B = load([PDpath, blockFilenames{bi}], 'PDI', 'CBVi');
+    if bi == 1
+        PDIT = zeros([size(B.PDI, 1:3), nWindows], 'like', B.PDI); % PDI across time
+        CBVT = zeros([size(B.CBVi, 1:3), nWindows], 'like', B.CBVi); % CBV index across time
+    end
+    wi = nLoaded + (1:size(B.PDI, 4)); % A block can have fewer windows than the others
+    PDIT(:, :, :, wi) = B.PDI;
+    CBVT(:, :, :, wi) = B.CBVi;
+    nLoaded = wi(end);
 end
+assert(nLoaded == nWindows, 'Loaded %d windows, expected %d', nLoaded, nWindows)
+clearvars B wi nLoaded nWindows
 % Average PDI and CDI across slices
 PDIA = mean(PDIT, fDim);
 % CDIA = mean(CDIallSF, fDim);
 % save([PDpath, 'PDIA_CDIA.mat'], "PDIA", "CDIA")
 voxelTimeseriesGUI(PDIT, PDIA.^0.5, 'Colormap', 'turbo')
 
-% Load v from vUS fits
-VT_SG = [];
-VT_RCA = [];
-CT_C = [];
-for bi = 1:length(blocksToUse)
-
-    % disp("Loading block " + num2str(blocksToUse(bi)))
-    for ci = 1:slicesPerBlock
-        load([FRpath, 'fit_results_chunk-', num2str((bi-1)*slicesPerBlock + ci)], 'fit_SG', 'fit_RCA', 'fit_C')
-        disp("Loading chunk " + num2str((bi-1)*slicesPerBlock + ci))
-
-        VT_SG = cat(fDim, VT_SG, fit_SG.v);
-        VT_RCA = cat(fDim, VT_RCA, fit_RCA.v);
-        CT_C = cat(fDim, CT_C, fit_C.C);
-    end
-end
+% Load v from vUS fits (read in parallel once, then from a cache; see loadVUSTimeseries.m)
+tic
+[VT_SG, VT_RCA, CT_C] = loadVUSTimeseries(FRpath, 1:numel(blocksToUse)*slicesPerBlock);
+toc
 
 voxelTimeseriesGUI(VT_RCA, mean(VT_RCA, fDim), 'Colormap', 'turbo', 'Clim', [0, 50e-3])
 
-% Load proxies from tl-fUS fits
-CBVT = [];
-% CBFSiallSF = [];
-for bi = 1:length(blocksToUse)
-    disp("Loading block " + num2str(blocksToUse(bi)))
-    % load([PDpath, 'tlfUSdata-', num2str(bi)], 'CBVi', 'CBFSi')
-    load([PDpath, blockFilenames{bi}], 'CBVi')
-
-    CBVT = cat(fDim, CBVT, CBVi);
-    % CBFSiallSF = cat(fDim, CBFSiallSF, CBFSi);
-end
+% CBV index timecourses (CBVT) were loaded with PDI above
 % voxelTimeseriesGUI({(PDIT - mean(PDIT, fDim)) ./ max(PDIT - mean(PDIT, fDim), [], fDim), CBVT}, PDIA.^0.5, 'Colormap', 'turbo')
 
 % Average CBVi across superframes
@@ -466,7 +454,16 @@ overlayActivationMap2D(fliplr(PDIA_MIP), fliplr(am_rCBVrs_MIP), x_mm, z_mm, 'Mas
 overlayActivationMap2D(fliplr(PDIA_MIP), fliplr(r_rCBVrs_MIP), x_mm, z_mm, 'Mask', fliplr(r_rCBVrs_MIP) > rt, 'Alpha', 0.7, 'AmapClim', [0, max(r_rCBVrs_TA, [], 'all')], 'ColorbarLabel', 'r', 'Title', 'Correlation map over power Doppler');
 
 %% vUS trial averaging and correlation
-vUSrs = permute(interp1(sfCenters(1:size(VT_RCA{3}, 4)), permute(VT_RCA{3}, [4, 1, 2, 3]), stimTimestamps(1):1/rr:stimTimestamps(end), "linear", "extrap"), [2, 3, 4, 1]);
+% Needs VT_RCA from the "Load v from vUS fits" lines above (one volume per chunk), and rr and stimrs1T from
+% "Resample the data"
+vUS_T = VT_RCA; % Quantity to analyze: VT_RCA, VT_SG or CT_C
+assert(size(vUS_T, 4) == numel(sliceCenters), 'Number of fitted chunks (%d) doesn''t match the chunk timestamps (%d)', size(vUS_T, 4), numel(sliceCenters))
+
+% Resample from the chunk center times. Times outside the data hold the first/last value rather than being extrapolated
+tResampled = stimTimestamps(1):1/rr:stimTimestamps(end);
+tQuery = min(max(tResampled, sliceCenters(1)), sliceCenters(end));
+vUSrs = permute(interp1(sliceCenters, permute(vUS_T, [4, 1, 2, 3]), tQuery, "linear"), [2, 3, 4, 1]);
+clearvars vUS_T
 
 % Calculate trial windows at the resampled rate
 trial_windows = cell(P.numTrials, 1);
@@ -474,28 +471,35 @@ for ind = 1:numel(trial_windows)
     trial_windows{ind} = (ind - 1)*P.apis.seq_length_s * rr + 1 : 1 : (ind)*P.apis.seq_length_s * rr; % Indices for each trial window, at the resampled rate
 end
 
-% Calculate relative changes before trial averaging
-trial_vUSrs = cell(size(trial_windows));
-trial_rvUSrs = cell(size(trial_windows));
-for ind = 1:numel(trial_windows)
-    trial_vUSrs{ind} = vUSrs(:, :, :, trial_windows{ind});
-    trial_rvUSrs{ind} = trial_vUSrs{ind} ./ repmat(mean(trial_vUSrs{ind}(:, :, :, 1:P.apis.delay_time_ms/1e3 * rr), fDim), [1, 1, 1, size(trial_vUSrs{ind}, fDim)]);
+% Which trials to keep. Trials that run past the end of the fitted data are dropped
+trialsToUse = [1:3, 5, 7, 8, 10];
+% trialsToUse = 1:numel(trial_windows);
+dataEnd = sliceStarts(end) + sliceWidth; % [s]
+covered = cellfun(@(w) w(end) <= numel(tResampled) && tResampled(w(end)) <= dataEnd, trial_windows);
+if ~all(covered(trialsToUse))
+    warning('The fitted data ends at %.1f s: dropping trial(s) %s', dataEnd, mat2str(trialsToUse(~covered(trialsToUse))))
+    trialsToUse = trialsToUse(covered(trialsToUse));
+end
+assert(~isempty(trialsToUse), 'None of the chosen trials is covered by the data')
+
+% Calculate relative changes before trial averaging (voxels that were not fitted become NaN)
+trial_vUSrs = cell(size(trialsToUse));
+trial_rvUSrs = cell(size(trialsToUse));
+for k = 1:numel(trialsToUse)
+    trial_vUSrs{k} = vUSrs(:, :, :, trial_windows{trialsToUse(k)});
+    trial_rvUSrs{k} = trial_vUSrs{k} ./ mean(trial_vUSrs{k}(:, :, :, 1:P.apis.delay_time_ms/1e3 * rr), 4);
 end
 
 % Trial average
-% trialsToUse = [1:numel(trial_windows)]; % Which trials to keep
-trialsToUse = [1:3, 5, 7, 8, 10];
-% trialsToUse = 1:3; % Testing
-vUSrs_TA = zeros(size(CBVA{3}));
-rvUSrs_TA = zeros(size(CBVA{3}));
-for ind = trialsToUse
-    vUSrs_TA = vUSrs_TA + 1/numel(trialsToUse) .* trial_vUSrs{ind};
-    rvUSrs_TA = rvUSrs_TA + 1/numel(trialsToUse) .* trial_rvUSrs{ind};
+vUSrs_TA = zeros(vs);
+rvUSrs_TA = zeros(vs);
+for k = 1:numel(trialsToUse)
+    vUSrs_TA = vUSrs_TA + 1/numel(trialsToUse) .* trial_vUSrs{k};
+    rvUSrs_TA = rvUSrs_TA + 1/numel(trialsToUse) .* trial_rvUSrs{k};
 end
 
-% voxelTimeseriesGUI(trial_rvUSrs, PDIA{3}.^0.5, 'Colormap', 'turbo')
-voxelTimeseriesGUI(trial_rvUSrs, r_rvUSrs_TA, 'Colormap', 'turbo')
 [r_rvUSrs_TA, z_rvUSrs_TA, am_rvUSrs_TA] = activationMap3D(rvUSrs_TA, stimrs1T, 1);
+voxelTimeseriesGUI(trial_rvUSrs, r_rvUSrs_TA, 'Colormap', 'turbo') % One panel per kept trial
 volumeViewer(r_rvUSrs_TA)
 
 %% Evoked response analysis: peri-stimulus averaging and GLM
