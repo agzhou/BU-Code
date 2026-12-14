@@ -1,10 +1,26 @@
 %% Description: processing for 3D fUS data, in an evoked response experimental paradigm
 % (Long Ensemble version)
 
-stimType = 'visual'; % Add this to a user prompt later
-% stimType = 'air puff';
-numBlocks = 71; % Add this to a user prompt later
-warning('stimType and numBlocks are currently hard coded')
+% stimType = 'visual'; % Add this to a user prompt later
+% % stimType = 'air puff';
+% numBlocks = 71; % Add this to a user prompt later
+% warning('stimType and numBlocks are currently hard coded')
+
+userPrompt = {"Stimulus type ('air puff', 'visual')", 'Start block', 'End block'};
+promptDefaults = {'visual', '1', ''};
+promptUserInput = inputdlg(userPrompt, 'Input Parameters', 1, promptDefaults);
+stimType = promptUserInput{1};
+startBlock = str2double(promptUserInput{2});
+endBlock = str2double(promptUserInput{3});
+clearvars filesToFitPrompt filesToFitDefaults filesToFitUserInput
+numBlocks = endBlock - startBlock + 1;
+
+% Names of the block files
+% blocksToUse = 1:numBlocks;
+blocksToUse = startBlock:endBlock;
+
+slicesPerBlock = P.numFramesPerBuffer*blockSize/sliceLen * sliceLen/sliceStep;
+warning('Check the slicesPerBlock calculation')
 
 %% Add the Processing folder (and subfolders) to path
 codeDir = cd;
@@ -74,7 +90,7 @@ RFTT = squeeze(mean(RFtimeTags - RFTT_start, channelDim)); % Also collapse the c
 sfStarts = RFTT(1, :).'; % Superframe start times [s]
 
 % Names of the block files
-blocksToUse = 1:numBlocks;
+% blocksToUse = 1:numBlocks;
 blockFilenames = {};
 if isfield(P, 'fsFileName') % If FastSave was used, indices start from 0
     fileOffset = 0;
@@ -183,20 +199,23 @@ PDIA = mean(PDIT, fDim);
 voxelTimeseriesGUI(PDIT, PDIA.^0.5, 'Colormap', 'turbo')
 
 % Load v from vUS fits
-VallSF_SG = [];
-VallSF_RCA = [];
-CallSF_C = [];
+VT_SG = [];
+VT_RCA = [];
+CT_C = [];
 for bi = 1:length(blocksToUse)
 
-    disp("Loading block " + num2str(blocksToUse(bi)))
-    load([FRpath, 'fit_results-', num2str(bi)], 'fit_SG', 'fit_RCA', 'fit_C')
+    % disp("Loading block " + num2str(blocksToUse(bi)))
+    for ci = 1:slicesPerBlock
+        load([FRpath, 'fit_results_chunk-', num2str((bi-1)*slicesPerBlock + ci)], 'fit_SG', 'fit_RCA', 'fit_C')
+        disp("Loading chunk " + num2str((bi-1)*slicesPerBlock + ci))
 
-    VallSF_SG = cat(fDim, VallSF_SG, fit_SG.v);
-    VallSF_RCA = cat(fDim, VallSF_RCA, fit_RCA.v);
-    CallSF_C = cat(fDim, CallSF_C, fit_C.C);
+        VT_SG = cat(fDim, VT_SG, fit_SG.v);
+        VT_RCA = cat(fDim, VT_RCA, fit_RCA.v);
+        CT_C = cat(fDim, CT_C, fit_C.C);
+    end
 end
 
-voxelTimeseriesGUI(VallSF_RCA, mean(VallSF_RCA, fDim), 'Colormap', 'turbo')
+voxelTimeseriesGUI(VT_RCA, mean(VT_RCA, fDim), 'Colormap', 'turbo', 'Clim', [0, 50e-3])
 
 % Load proxies from tl-fUS fits
 CBVT = [];
@@ -249,22 +268,22 @@ end
 voxelTimeseriesGUI(PDIT{3}, PDIA{3}.^0.5, 'Colormap', 'turbo')
 
 % Load v from vUS fits
-VallSF_SG = cell(3, 1);
-VallSF_RCA = cell(3, 1);
-CallSF_C = cell(3, 1);
+VT_SG = cell(3, 1);
+VT_RCA = cell(3, 1);
+CT_C = cell(3, 1);
 for bi = 1:RFcount
 
     disp(bi)
     load([FRpath, 'fit_results-', num2str(bi)], 'fit_SG', 'fit_RCA', 'fit_C')
     % for j = 1:3
     for j = 3
-        VallSF_SG{j} = cat(fDim, VallSF_SG{j}, fit_SG.v);
-        VallSF_RCA{j} = cat(fDim, VallSF_RCA{j}, fit_RCA.v);
-        CallSF_C{j} = cat(fDim, CallSF_C{j}, fit_C.C);
+        VT_SG{j} = cat(fDim, VT_SG{j}, fit_SG.v);
+        VT_RCA{j} = cat(fDim, VT_RCA{j}, fit_RCA.v);
+        CT_C{j} = cat(fDim, CT_C{j}, fit_C.C);
     end
 end
 
-voxelTimeseriesGUI(VallSF_RCA{3}, mean(VallSF_RCA{3}, fDim), 'Colormap', 'turbo')
+voxelTimeseriesGUI(VT_RCA{3}, mean(VT_RCA{3}, fDim), 'Colormap', 'turbo')
 
 % Load proxies from tl-fUS fits
 CBVT = cell(3, 1);
@@ -447,7 +466,7 @@ overlayActivationMap2D(fliplr(PDIA_MIP), fliplr(am_rCBVrs_MIP), x_mm, z_mm, 'Mas
 overlayActivationMap2D(fliplr(PDIA_MIP), fliplr(r_rCBVrs_MIP), x_mm, z_mm, 'Mask', fliplr(r_rCBVrs_MIP) > rt, 'Alpha', 0.7, 'AmapClim', [0, max(r_rCBVrs_TA, [], 'all')], 'ColorbarLabel', 'r', 'Title', 'Correlation map over power Doppler');
 
 %% vUS trial averaging and correlation
-vUSrs = permute(interp1(sfCenters(1:size(VallSF_RCA{3}, 4)), permute(VallSF_RCA{3}, [4, 1, 2, 3]), stimTimestamps(1):1/rr:stimTimestamps(end), "linear", "extrap"), [2, 3, 4, 1]);
+vUSrs = permute(interp1(sfCenters(1:size(VT_RCA{3}, 4)), permute(VT_RCA{3}, [4, 1, 2, 3]), stimTimestamps(1):1/rr:stimTimestamps(end), "linear", "extrap"), [2, 3, 4, 1]);
 
 % Calculate trial windows at the resampled rate
 trial_windows = cell(P.numTrials, 1);

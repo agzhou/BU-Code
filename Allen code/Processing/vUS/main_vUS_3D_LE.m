@@ -1,5 +1,5 @@
 %% Description:
-%   Calculate flow velocity from volumetricfUS data using the vUS method
+%   Calculate flow velocity from volumetric fUS data using the vUS method
 %   (Tang et al., 2020)
 
 %% Only use if needed: convert Jianbo/Bingxue's acquisition parameters to something I can use
@@ -366,7 +366,8 @@ else
         [tau_decayed_ind, voxel_quality] = findTauDecayed(g1_exp, tau, t1i, fp.absolute_tau_ss_cutoff_s, fp.too_fast_decay_s, PP); % For testing
         % volumeViewer(unstackData(voxel_quality, PP))
         % voxelTimeseriesGUI(g1_avg, unstackData(voxel_quality, PP), 'ComplexMode', 'abs', 'Colormap', 'gray')
-    
+        tau_decayed_ind = ones(num_voxels, 1).*length(tau);
+
         % Another mask
         temp_g1_tau1_mask = squeeze(abs(g1_exp(:, t1i))) > 0.2; % Note: this does not account for the static component
         % volumeViewer(unstackData(temp_g1_tau1_mask, PP))
@@ -761,7 +762,8 @@ if ~exist('numBlocks', 'var')
 end
 
 % Names of the block files
-blocksToUse = 1:numBlocks;
+% blocksToUse = 1:numBlocks;
+blocksToUse = startBlock:endBlock;
 blockFilenames = {};
 if isfield(P, 'fsFileName') % If FastSave was used, indices start from 0
     fileOffset = 0;
@@ -796,7 +798,7 @@ for bi = 1:length(blocksToUse)
     load([PDpath, blockFilenames{bi}], 'g1')
     
     
-    g1_block = g1;
+    g1_block = g1; clearvars g1;
 
     for ci = 1:size(g1_block, 5) % Go through chunks within the block
         tic
@@ -868,7 +870,7 @@ for bi = 1:length(blocksToUse)
         fit_SG.model = @(X, cols) vUS_3D_quad_batchModel(X, tau(cols), PP.k0, sigma_SG, s, w);
         fit_SG.opts   = fit_sfa.fit_SG.opts;
         % fit_SG.opts = struct('window', tau_decayed_ind(maskToUseTrueInds), 't1i', 2, 'jacobian', 'analytic', 'xscale', fit_SG.xscale);
-        fit_SG.x0   = fit_sfa.fit_SG.x0; fit_SG.x0(:, 2) = Vz0(maskToUseTrueInds);% Use the same initial values, except for the phase-based Vz0
+        fit_SG.x0   = fit_sfa.fit_SG.x0; fit_SG.x0(:, 2) = Vz0(maskToUseTrueInds); % Use the same initial values, except for the phase-based Vz0
         if strcmp(perFrameFitter, 'mex')
             [fit_SG.x, fit_SG.cost, ~, fit_SG.conv, st] = fitVusMex('SG', fit_SG.x0, g1_exp(maskToUseTrueInds, :), fit_SG.lb, fit_SG.ub, fit_SG.opts, tau, PP.k0, sigma_SG, s, w);
             fit_SG.R2 = st.R2; fit_SG.R2_adj = st.R2_adj; fit_SG.AIC = st.AIC;
