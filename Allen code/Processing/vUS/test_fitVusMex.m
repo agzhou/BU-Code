@@ -11,11 +11,19 @@ u = @(lo, hi) lo + (hi - lo).*rand(nVox, 1);
 noise = 0.01;
 allOk = true;
 
-for name = ["SG" "RCA" "C"]
-    if name == "SG"
+% "SG2D" is the 2D script's model (vUS_2D_quad_batchModel, sigma = [sigma_x, sigma_z]); it runs through the MEX's SG model
+% with sigma = [sigma_x, sigma_x, sigma_z]
+sigma_2D = [95.39, 40.53]*1e-6;
+for name = ["SG" "SG2D" "RCA" "C"]
+    mexName = name;
+    if name == "SG" || name == "SG2D"
         truth = [u(2e-3, 30e-3), u(-20e-3, 20e-3), u(0.6, 0.95), u(0, 0.1), u(2.1, 2.9), u(0.3, 0.9)];
         sigma = sigma_SG;  iv = 1:2;
         model = @(X, cols) vUS_3D_quad_batchModel(X, tau(cols), k0, sigma, s, w);
+        if name == "SG2D"
+            sigma = [sigma_2D(1) sigma_2D(1) sigma_2D(2)];  mexName = "SG";
+            model = @(X, cols) vUS_2D_quad_batchModel(X, tau(cols), k0, sigma_2D, s, w);
+        end
         x0 = [5e-3*ones(nVox,1), zeros(nVox,1), ones(nVox,1), zeros(nVox,1), 2.5*ones(nVox,1), 0.7*ones(nVox,1)];
         lb = [0 -50e-3 0 0 2 0];  ub = [250e-3 50e-3 1 1 3 1];  xs = [1e-2 1e-2 1 1 1 1];
     elseif name == "RCA"
@@ -45,7 +53,7 @@ for name = ["SG" "RCA" "C"]
             LB(:, j) = truth(:, j);  UB(:, j) = truth(:, j);
         end
         tic; [xa, ca] = fitBatchedLM(model, x0, data, LB, UB, opts); ta = toc;
-        tic; [xm, cm, ~, ~, st] = fitVusMex(name, x0, data, LB, UB, opts, tau, k0, sigma, s, w); tm = toc;
+        tic; [xm, cm, ~, ~, st] = fitVusMex(mexName, x0, data, LB, UB, opts, tau, k0, sigma, s, w); tm = toc;
         % fit metrics against calcR2 / calcR2_adj / calcAIC on the MATLAB model curve of the same parameters
         m = 2:nT;  Ym = model(xm.', 1:nT).';  p = size(xm, 2);
         errR2  = max(abs(st.R2 - calcR2(Ym(:, m), data(:, m), 2)));

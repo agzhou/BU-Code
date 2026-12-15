@@ -85,6 +85,18 @@ PP = createStruct(xp, zp, nf, nTau, xDim, zDim, fDim, dimensionality, frameRate,
 
 %% Load the g1 average across superframes and fit it
 
+% Solver for the fits in this section (single-Gaussian and combined models):
+%   'batched': fitBatchedLM.m
+%   'mex':     fitVusMex.m, compiled multithreaded CPU solver, much faster, same model, bounds, window and
+%              start point. Run build_vus_fit_mex once first (needs a C++ compiler and an AVX-512 CPU)
+avgFitter = 'batched';
+% avgFitter = 'mex';
+if ~any(strcmp(avgFitter, {'batched', 'mex'}))
+    error('avgFitter must be ''batched'' or ''mex''.')
+elseif strcmp(avgFitter, 'mex') && exist('vus_fit_mex', 'file') ~= 3
+    error('vus_fit_mex is not compiled. Run build_vus_fit_mex once, then rerun this section.')
+end
+
 % Choose and load the g1 superframe average: g1_avg.mat file (from calc_g1_avg.m)
 [g1_avg_filename, g1_avg_pathname, ~] = uigetfile('*.mat', 'Select the g1 average file', [PDpath, '\g1_avg.mat']);
 load([g1_avg_pathname, g1_avg_filename], 'g1_avg')
@@ -192,7 +204,11 @@ for j = ctp
     nv(j) = numel(maskToUseTrueInds{j});
     fit_SG(j).x0   = [Vt0{j}(maskToUseTrueInds{j}), Vz0{j}(maskToUseTrueInds{j}), ones(nv(j), 1), zeros(nv(j), 1), 2.5*ones(nv(j), 1), 0.7 .*ones(nv(j), 1)];
     fit_SG(j).opts = struct('window', tau_decayed_ind{j}(maskToUseTrueInds{j}), 't1i', 2, 'jacobian', 'analytic', 'xscale', fit_SG(j).xscale);
-    [fit_SG(j).x, fit_SG(j).cost, ~, fit_SG(j).conv] = fitBatchedLM(fit_SG(j).model, fit_SG(j).x0, g1_exp{j}(maskToUseTrueInds{j}, :), fit_SG(j).lb, fit_SG(j).ub, fit_SG(j).opts);    
+    if strcmp(avgFitter, 'mex')
+        [fit_SG(j).x, fit_SG(j).cost, ~, fit_SG(j).conv] = fitVusMex('SG', fit_SG(j).x0, g1_exp{j}(maskToUseTrueInds{j}, :), fit_SG(j).lb, fit_SG(j).ub, fit_SG(j).opts, tau, PP.k0, [sigma(1) sigma(1) sigma(2)], s, w);
+    else
+        [fit_SG(j).x, fit_SG(j).cost, ~, fit_SG(j).conv] = fitBatchedLM(fit_SG(j).model, fit_SG(j).x0, g1_exp{j}(maskToUseTrueInds{j}, :), fit_SG(j).lb, fit_SG(j).ub, fit_SG(j).opts);
+    end
     [fit_SG(j)] = storeFitParams(fit_SG(j), fpn_SG, fit_SG(j).x, maskToUseTrueInds{j}, PP); % Store/parse fitted parameters
     fit_SG(j).v = sqrt(fit_SG(j).v_xgp.^2 + fit_SG(j).v_zgp.^2); 
     toc
@@ -206,7 +222,11 @@ for j = ctp
     fit_C(j).model = @(X, cols) vUS_3D_combined_batchModel(X, tau(cols), PP.k0);
     fit_C(j).opts = struct('window', tau_decayed_ind{j}(maskToUseTrueInds{j}), 't1i', t1i, 'jacobian', 'analytic', 'xscale', fit_C(j).xscale);
     tic
-    [fit_C(j).x, fit_C(j).cost, ~, fit_C(j).conv] = fitBatchedLM(fit_C(j).model, fit_C(j).x0, g1_exp{j}(maskToUseTrueInds{j}, :), fit_C(j).lb, fit_C(j).ub, fit_C(j).opts);
+    if strcmp(avgFitter, 'mex')
+        [fit_C(j).x, fit_C(j).cost, ~, fit_C(j).conv] = fitVusMex('C', fit_C(j).x0, g1_exp{j}(maskToUseTrueInds{j}, :), fit_C(j).lb, fit_C(j).ub, fit_C(j).opts, tau, PP.k0, [], [], []);
+    else
+        [fit_C(j).x, fit_C(j).cost, ~, fit_C(j).conv] = fitBatchedLM(fit_C(j).model, fit_C(j).x0, g1_exp{j}(maskToUseTrueInds{j}, :), fit_C(j).lb, fit_C(j).ub, fit_C(j).opts);
+    end
     [fit_C(j)] = storeFitParams(fit_C(j), fpn_C, fit_C(j).x, maskToUseTrueInds{j}, PP); % Store/parse fitted parameters
     toc
    
@@ -232,6 +252,18 @@ test_g1_unstacked = unstackData(test_g1, PP);
 pixelTimeseriesGUI({g1{testj}, test_g1_unstacked}, fit_sfa.fit_SG(testj).v, 'Colormap', 'jet', 'ComplexMode', 'abs')
 
 %% Load and fit each individual superframe, with some parameters constrained by what the superframe average fit suggests
+
+% Solver for the fits in this section (single-Gaussian and combined models):
+%   'batched': fitBatchedLM.m
+%   'mex':     fitVusMex.m, compiled multithreaded CPU solver, much faster, same model, bounds, window and
+%              start point. It also returns R2 / R2_adj / AIC, so the model curves are not evaluated in MATLAB. Run build_vus_fit_mex once first (needs a C++ compiler and an AVX-512 CPU)
+perFrameFitter = 'batched';
+% perFrameFitter = 'mex';
+if ~any(strcmp(perFrameFitter, {'batched', 'mex'}))
+    error('perFrameFitter must be ''batched'' or ''mex''.')
+elseif strcmp(perFrameFitter, 'mex') && exist('vus_fit_mex', 'file') ~= 3
+    error('vus_fit_mex is not compiled. Run build_vus_fit_mex once, then rerun this section.')
+end
 % Prompt for parameter user input
 if ~exist('files_to_fit', 'var')
     filesToFitPrompt = {'Start file number', 'End file number'};
@@ -320,7 +352,12 @@ for fi = files_to_fit
         fit_SG(j).model = @(X, cols) vUS_2D_quad_batchModel(X, tau(cols), PP.k0, sigma, s, w);
         fit_SG(j).opts   = fit_sfa.fit_SG(j).opts;
         fit_SG(j).x0   = fit_sfa.fit_SG(j).x0; fit_SG(j).x0(:, 2) = Vz0{j}(maskToUseTrueInds{j});% Use the same initial values, except for the phase-based Vz0
-        [fit_SG(j).x, fit_SG(j).cost, ~, fit_SG(j).conv] = fitBatchedLM(fit_SG(j).model, fit_SG(j).x0, g1_exp{j}(maskToUseTrueInds{j}, :), fit_SG(j).lb, fit_SG(j).ub, fit_SG(j).opts);    
+        if strcmp(perFrameFitter, 'mex')
+            [fit_SG(j).x, fit_SG(j).cost, ~, fit_SG(j).conv, st] = fitVusMex('SG', fit_SG(j).x0, g1_exp{j}(maskToUseTrueInds{j}, :), fit_SG(j).lb, fit_SG(j).ub, fit_SG(j).opts, tau, PP.k0, [sigma(1) sigma(1) sigma(2)], s, w);
+            fit_SG(j).R2 = st.R2; fit_SG(j).R2_adj = st.R2_adj; fit_SG(j).AIC = st.AIC;
+        else
+            [fit_SG(j).x, fit_SG(j).cost, ~, fit_SG(j).conv] = fitBatchedLM(fit_SG(j).model, fit_SG(j).x0, g1_exp{j}(maskToUseTrueInds{j}, :), fit_SG(j).lb, fit_SG(j).ub, fit_SG(j).opts);
+        end
         [fit_SG(j)] = storeFitParams(fit_SG(j), fpn_SG, fit_SG(j).x, maskToUseTrueInds{j}, PP); % Store/parse fitted parameters
         fit_SG(j).v = sqrt(fit_SG(j).v_xgp.^2 + fit_SG(j).v_zgp.^2);
         % toc
@@ -339,7 +376,12 @@ for fi = files_to_fit
         fit_C(j).model = @(X, cols) vUS_3D_combined_batchModel(X, tau(cols), PP.k0);
         fit_C(j).opts = fit_sfa.fit_C(j).opts;
         % tic
-        [fit_C(j).x, fit_C(j).cost, ~, fit_C(j).conv] = fitBatchedLM(fit_C(j).model, fit_C(j).x0, g1_exp{j}(maskToUseTrueInds{j}, :), fit_C(j).lb, fit_C(j).ub, fit_C(j).opts);
+        if strcmp(perFrameFitter, 'mex')
+            [fit_C(j).x, fit_C(j).cost, ~, fit_C(j).conv, st] = fitVusMex('C', fit_C(j).x0, g1_exp{j}(maskToUseTrueInds{j}, :), fit_C(j).lb, fit_C(j).ub, fit_C(j).opts, tau, PP.k0, [], [], []);
+            fit_C(j).R2 = st.R2; fit_C(j).R2_adj = st.R2_adj; fit_C(j).AIC = st.AIC;
+        else
+            [fit_C(j).x, fit_C(j).cost, ~, fit_C(j).conv] = fitBatchedLM(fit_C(j).model, fit_C(j).x0, g1_exp{j}(maskToUseTrueInds{j}, :), fit_C(j).lb, fit_C(j).ub, fit_C(j).opts);
+        end
         [fit_C(j)] = storeFitParams(fit_C(j), fpn_C, fit_C(j).x, maskToUseTrueInds{j}, PP); % Store/parse fitted parameters
         % toc
        
@@ -358,23 +400,25 @@ for fi = files_to_fit
         % 
         %     end
         % end
-        [g1_model_SG_stacked, ~] = vUS_2D_quad_batchModel(fit_SG(j).x.', tau, PP.k0, sigma, s, w); % Calculates for only the fitted pixels
-        [g1_model_C_stacked, ~] = vUS_3D_combined_batchModel(fit_C(j).x.', tau, PP.k0); % Calculates for only the fitted pixels
+        if strcmp(perFrameFitter, 'batched')   % 'mex' already filled R2, R2_adj and AIC above
+            [g1_model_SG_stacked, ~] = vUS_2D_quad_batchModel(fit_SG(j).x.', tau, PP.k0, sigma, s, w); % Calculates for only the fitted pixels
+            [g1_model_C_stacked, ~] = vUS_3D_combined_batchModel(fit_C(j).x.', tau, PP.k0); % Calculates for only the fitted pixels
     
-        % Calculate fitting quality metrics
-        tau_mask = (fit_sfa.t1i:nTau);
-        fit_SG(j).R2 = calcR2(g1_model_SG_stacked(tau_mask, :).', g1_exp{j}(maskToUseTrueInds{j}, tau_mask), 2);
-        fit_C(j).R2 = calcR2(g1_model_C_stacked(tau_mask, :).', g1_exp{j}(maskToUseTrueInds{j}, tau_mask), 2);
+            % Calculate fitting quality metrics
+            tau_mask = (fit_sfa.t1i:nTau);
+            fit_SG(j).R2 = calcR2(g1_model_SG_stacked(tau_mask, :).', g1_exp{j}(maskToUseTrueInds{j}, tau_mask), 2);
+            fit_C(j).R2 = calcR2(g1_model_C_stacked(tau_mask, :).', g1_exp{j}(maskToUseTrueInds{j}, tau_mask), 2);
         
-        fit_SG(j).R2_adj = calcR2_adj(g1_model_SG_stacked(tau_mask, :).', g1_exp{j}(maskToUseTrueInds{j}, tau_mask), 2, numel(fpn_SG));
-        fit_C(j).R2_adj = calcR2_adj(g1_model_C_stacked(tau_mask, :).', g1_exp{j}(maskToUseTrueInds{j}, tau_mask), 2, numel(fpn_C));
+            fit_SG(j).R2_adj = calcR2_adj(g1_model_SG_stacked(tau_mask, :).', g1_exp{j}(maskToUseTrueInds{j}, tau_mask), 2, numel(fpn_SG));
+            fit_C(j).R2_adj = calcR2_adj(g1_model_C_stacked(tau_mask, :).', g1_exp{j}(maskToUseTrueInds{j}, tau_mask), 2, numel(fpn_C));
         
-        fit_SG(j).AIC = calcAIC(g1_model_SG_stacked(tau_mask, :).', g1_exp{j}(maskToUseTrueInds{j}, tau_mask), 2, numel(fpn_SG));
-        fit_C(j).AIC = calcAIC(g1_model_C_stacked(tau_mask, :).', g1_exp{j}(maskToUseTrueInds{j}, tau_mask), 2, numel(fpn_C));
+            fit_SG(j).AIC = calcAIC(g1_model_SG_stacked(tau_mask, :).', g1_exp{j}(maskToUseTrueInds{j}, tau_mask), 2, numel(fpn_SG));
+            fit_C(j).AIC = calcAIC(g1_model_C_stacked(tau_mask, :).', g1_exp{j}(maskToUseTrueInds{j}, tau_mask), 2, numel(fpn_C));
+        end
     end
 
     % Save fit results
-    save([PDpath, 'fit_results-', num2str(fi)], 'fit_SG', 'fit_C', 'Vz0', 'Vt0')
+    save([PDpath, 'fit_results-', num2str(fi)], 'fit_SG', 'fit_C', 'Vz0', 'Vt0', 'perFrameFitter')
     % voxelTimeseriesGUI({g1{3}, unstackData(g1_model_RCA_stacked, PP)}, fit_RCA.v, 'ComplexMode', 'abs', 'Colormap', 'jet')
     clearvars fit_SG fit_C g1 g1_exp
     
