@@ -168,12 +168,15 @@ for j = ctp
 
     % Another mask
     % temp_g1_tau1_mask = squeeze(abs(g1_exp{j}(:, t1i))) > 0.4; % Note: this does not account for the static component
-    temp_g1_tau1_mask = squeeze(abs(real(g1_exp{j}(:, t1i)))) > 0.02; % (changed to real on 12/15/26 to account for the freq sep ringdown) Note: this does not account for the static component
+    temp_g1_tau1_mask_1 = squeeze(abs(real(g1_exp{j}(:, t1i)))) > 0.1; % (changed to real on 12/15/26 to account for the freq sep ringdown) Note: this does not account for the static component
     % temp_g1_tau1_mask = squeeze(real(g1_exp{j}(:, t1i))) > 0.02; % (changed to real on 12/15/26 to account for the freq sep ringdown) Note: this does not account for the static component
+    temp_g1_tau1_mask_2 = squeeze(abs(g1_exp{j}(:, t1i))) > 0.2;
+    temp_g1_tau1_mask = temp_g1_tau1_mask_1 & temp_g1_tau1_mask_2;
     figure; imagesc(unstackData(temp_g1_tau1_mask, PP))
+    pixelTimeseriesGUI(g1{j}, unstackData(temp_g1_tau1_mask, PP), 'ComplexMode', 'abs', 'Colormap', 'gray')
 
-    % temp_g1_tau2_mask = squeeze(abs(g1_exp{j}(:, t1i + 1))) > 0.3; % Note: this does not account for the static component
-    temp_g1_tau2_mask = true(size(temp_g1_tau1_mask)); % TESTING
+    temp_g1_tau2_mask = squeeze(abs(g1_exp{j}(:, t1i + 1))) > 0.3; % Note: this does not account for the static component
+    % temp_g1_tau2_mask = true(size(temp_g1_tau1_mask)); % TESTING
     % figure; imagesc(unstackData(temp_g1_tau_mask, PP))
 
     temp_g1_mask = squeeze(abs(g1_exp{j}(:, t1i))) > squeeze(abs(g1_exp{j}(:, t1i + 1)));
@@ -250,7 +253,7 @@ end
 
 % figure; imagesc(fit_sfa.fit_SG(3).v_zgp); colormap(VzCmap); clim([-30e-3, 30e-3])
 
-testj = 1;
+testj = 2;
 [temp_fitted_g1, ~] = vUS_2D_quad_batchModel(fit_sfa.fit_SG(testj).x .', tau, PP.k0, sigma, s, w); % Calculates for only the fitted pixels
 test_g1 = zeros(size(maskToUse{testj}, 1), nTau);
 test_g1(maskToUseTrueInds{testj}, :) = temp_fitted_g1.';
@@ -263,8 +266,8 @@ pixelTimeseriesGUI({g1{testj}, test_g1_unstacked}, fit_sfa.fit_SG(testj).v, 'Col
 %   'batched': fitBatchedLM.m
 %   'mex':     fitVusMex.m, compiled multithreaded CPU solver, much faster, same model, bounds, window and
 %              start point. It also returns R2 / R2_adj / AIC, so the model curves are not evaluated in MATLAB. Run build_vus_fit_mex once first (needs a C++ compiler and an AVX-512 CPU)
-perFrameFitter = 'batched';
-% perFrameFitter = 'mex';
+% perFrameFitter = 'batched';
+perFrameFitter = 'mex';
 if ~any(strcmp(perFrameFitter, {'batched', 'mex'}))
     error('perFrameFitter must be ''batched'' or ''mex''.')
 elseif strcmp(perFrameFitter, 'mex') && exist('vus_fit_mex', 'file') ~= 3
