@@ -472,7 +472,7 @@ for ind = 1:numel(trial_windows)
 end
 
 % Which trials to keep. Trials that run past the end of the fitted data are dropped
-trialsToUse = [1:3, 5, 7, 8, 10];
+% trialsToUse = [1:3, 5, 7, 8, 10];
 % trialsToUse = 1:numel(trial_windows);
 dataEnd = sliceStarts(end) + sliceWidth; % [s]
 covered = cellfun(@(w) w(end) <= numel(tResampled) && tResampled(w(end)) <= dataEnd, trial_windows);

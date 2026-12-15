@@ -44,8 +44,9 @@ function [r, z, activationMap] = activationMap3D(volumeData, stim, zt)
     % Median filter
     mf_kernel_size = [3, 3, 3];
     r_mf = medfilt3(r, mf_kernel_size);
+    % r_mf = imgaussfilt3(r, mf_kernel_size);
     % generateTiffStack_multi({testr}, [8.8, 8.8, 8], 'hot', 5) % test
-    
+
     % z scores for the median-filtered correlation coefficient map
     z_mf = fisherTransform3D(r_mf, ntp);
 
