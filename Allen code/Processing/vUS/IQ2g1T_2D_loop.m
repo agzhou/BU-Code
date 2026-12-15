@@ -88,7 +88,7 @@ clearvars procParamsPrompt procParamsDefaults procParamsUserInput
 %% Define time lags
 % startTau = t1i; % Index for the first tau point (tau1) for subsequent analysis.
 
-nTau = ceil(20e-3 *P.frameRate); % # of time lags to consider; empirically set by assuming all g1 for voxels containing actual flow decay within 10 ms
+nTau = ceil(50e-3 *P.frameRate); % # of time lags to consider; empirically set by assuming all g1 for voxels containing actual flow decay within 10 ms
 % nTau = ceil(100e-3 *P.frameRate); % # of time lags to consider; empirically set by assuming all g1 for voxels containing actual flow decay within 10 ms
 tau = (0:nTau - 1)' ./ P.frameRate; % Time lag vector [s]
 
