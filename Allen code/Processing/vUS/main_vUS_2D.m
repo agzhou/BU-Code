@@ -142,8 +142,7 @@ for j = ctp
     
     % Axial component of the blood flow's group velocity -- v_zgp
     [Vz0{j}, tau_V{j}] = findVzPhaseDiff(stackData(g1{j}, PP), PP); % v_zgp [m/s]
-    % figure; imagesc(squeeze(max(unstackData(Vz0, PP), [], 1))'); colormap(VzCmap); axis equal; colorbar; clim([-30e-3, 30e-3])
-    % volumeViewer(abs(unstackData(Vz0, PP)))
+    % figure; imagesc(squeeze(unstackData(Vz0{j}, PP))); colormap(VzCmap); axis equal; axis tight; colorbar; clim([-30e-3, 30e-3])
 
     % Mesh method for finding v_tgp0
     % [v_zgp0, v_xgp0, p0, DC0, F0, R20] = InitvUS2DParamsWithMesh(g1adj_stacked_j, Vz0, DCR0_j, FR_j, PP, sigma, tau);
@@ -156,31 +155,38 @@ for j = ctp
     % for the best p0 ****
     
     % Set parameters for findTauDecayed.m
-    fp.absolute_tau_ss_cutoff_s = 10e-3;
-    fp.too_fast_decay_s = 2e-3;
+    fp.absolute_tau_ss_cutoff_s = 30e-3;
+    fp.too_fast_decay_s = 5e-3;
 
     % Adaptively find the tau range to fit over for each pixel, and another
     % quality mask
     [tau_decayed_ind{j}, voxel_quality{j}] = findTauDecayed(g1_exp{j}, tau, t1i, fp.absolute_tau_ss_cutoff_s, fp.too_fast_decay_s);
-    % volumeViewer(unstackData(voxel_quality, PP))
+    % figure; imagesc(unstackData(voxel_quality{j}, PP))
+    % TESTING
+    tau_decayed_ind{j} = ones(num_voxels, 1).*length(tau);
+    voxel_quality{j} = true(num_voxels, 1);
 
     % Another mask
-    temp_g1_tau1_mask = squeeze(abs(g1_exp{j}(:, t1i))) > 0.4; % Note: this does not account for the static component
-    % volumeViewer(unstackData(temp_g1_tau1_mask, PP))
+    % temp_g1_tau1_mask = squeeze(abs(g1_exp{j}(:, t1i))) > 0.4; % Note: this does not account for the static component
+    temp_g1_tau1_mask = squeeze(abs(real(g1_exp{j}(:, t1i)))) > 0.02; % (changed to real on 12/15/26 to account for the freq sep ringdown) Note: this does not account for the static component
+    % temp_g1_tau1_mask = squeeze(real(g1_exp{j}(:, t1i))) > 0.02; % (changed to real on 12/15/26 to account for the freq sep ringdown) Note: this does not account for the static component
+    figure; imagesc(unstackData(temp_g1_tau1_mask, PP))
 
-    temp_g1_tau2_mask = squeeze(abs(g1_exp{j}(:, t1i + 1))) > 0.3; % Note: this does not account for the static component
-    % volumeViewer(unstackData(temp_g1_tau2_mask, PP))
+    % temp_g1_tau2_mask = squeeze(abs(g1_exp{j}(:, t1i + 1))) > 0.3; % Note: this does not account for the static component
+    temp_g1_tau2_mask = true(size(temp_g1_tau1_mask)); % TESTING
+    % figure; imagesc(unstackData(temp_g1_tau_mask, PP))
 
     temp_g1_mask = squeeze(abs(g1_exp{j}(:, t1i))) > squeeze(abs(g1_exp{j}(:, t1i + 1)));
+    % figure; imagesc(unstackData(temp_g1_mask, PP))
 
     tempMask = temp_g1_tau1_mask & temp_g1_tau2_mask & temp_g1_mask;
 
     % Choose the mask to use to fit certain pixels or not
-    % maskToUse{j} = and(voxel_quality{j}, tempMask);
-    maskToUse{j} = or(voxel_quality{j}, tempMask);
+    maskToUse{j} = and(voxel_quality{j}, tempMask);
+    % maskToUse{j} = or(voxel_quality{j}, tempMask);
     % figure; imagesc(unstackData(maskToUse{j}, PP))
-
-    maskToUseTrueInds{j} = find(maskToUse{j}).'; % indices where maskTouse is true
+    
+    maskToUseTrueInds{j} = find(maskToUse{j}).'; % indices where maskToUse is true
     
     % ---- Use batched solver ---- %
     [s, w] = gaussLegendre01(48);
@@ -249,7 +255,7 @@ testj = 1;
 test_g1 = zeros(size(maskToUse{testj}, 1), nTau);
 test_g1(maskToUseTrueInds{testj}, :) = temp_fitted_g1.';
 test_g1_unstacked = unstackData(test_g1, PP);
-pixelTimeseriesGUI({g1{testj}, test_g1_unstacked}, fit_sfa.fit_SG(testj).v, 'Colormap', 'jet', 'ComplexMode', 'abs')
+pixelTimeseriesGUI({g1{testj}, test_g1_unstacked}, fit_sfa.fit_SG(testj).v, 'Colormap', 'jet', 'ComplexMode', 'abs', 'Clim', [0, 50e-3])
 
 %% Load and fit each individual superframe, with some parameters constrained by what the superframe average fit suggests
 
