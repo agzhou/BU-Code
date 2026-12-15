@@ -89,8 +89,8 @@ PP = createStruct(xp, zp, nf, nTau, xDim, zDim, fDim, dimensionality, frameRate,
 %   'batched': fitBatchedLM.m
 %   'mex':     fitVusMex.m, compiled multithreaded CPU solver, much faster, same model, bounds, window and
 %              start point. Run build_vus_fit_mex once first (needs a C++ compiler and an AVX-512 CPU)
-avgFitter = 'batched';
-% avgFitter = 'mex';
+% avgFitter = 'batched';
+avgFitter = 'mex';
 if ~any(strcmp(avgFitter, {'batched', 'mex'}))
     error('avgFitter must be ''batched'' or ''mex''.')
 elseif strcmp(avgFitter, 'mex') && exist('vus_fit_mex', 'file') ~= 3
