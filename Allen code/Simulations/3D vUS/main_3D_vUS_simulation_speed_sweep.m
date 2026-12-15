@@ -95,7 +95,7 @@ voxel.size = [100e-6, 100e-6, 100e-6]; % Define x, y, z dimensions of the voxel
 % voxel.size = [1000e-6, 1000e-6, 1000e-6]; % Define x, y, z dimensions of the voxel
 
 % Define time steps
-SP.window = 4; % Windowd to simulate over [s]
+SP.window = 4; % Window to simulate over [s]
 SP.numFrames = SP.window * SP.frameRate;
 % SP.numFrames = 50;
 % SP.numFrames = 500;

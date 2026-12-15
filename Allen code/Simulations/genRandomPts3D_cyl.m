@@ -5,7 +5,8 @@
 
 % Output is in meters
 
-function [pts, SP] = genRandomPts3D_cyl(SP)
+% function [pts, SP] = genRandomPts3D_cyl(SP)
+function [pts, varargout] = genRandomPts3D_cyl(SP)
     % x, y, start are measured with x, y = 0 at center of transducer
     % z start is distance starting from startDepth
     % rng('shuffle')
@@ -40,4 +41,8 @@ function [pts, SP] = genRandomPts3D_cyl(SP)
 %     end
     mask = sqrt(pts(:, 1).^2 + pts(:, 2).^2) > SP.vesselDiam/2; % Remove points outside of the vessel radius
     pts(mask, :) = [];
+
+    if nargout > 1
+        varargout{1} = SP;
+    end
 return
