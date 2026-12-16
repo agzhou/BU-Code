@@ -4,7 +4,7 @@
 function [distPerFrame] = tangelderFlowProfile(pts, v_gp, frameRate, k, a, axisDim, vesselDiam, vesselCenter)
     
     % axisDim = SP.dim;
-    R = vesselDiam; % Vessel diameter
+    R = vesselDiam/2; % Vessel diameter
     axisCenterCoord = vesselCenter(axisDim); % Coordinate of the dimension SP.dim corresponding to the vessel center
     otherDims = [1, 2, 3]; otherDims(axisDim) = []; % Get the non-axis dims
     % r = sqrt( (pts(:, axisDim).^2 + axisCenterCoord.^2) ); % Calculate each point's radial position
