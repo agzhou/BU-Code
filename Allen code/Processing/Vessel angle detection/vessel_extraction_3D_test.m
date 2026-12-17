@@ -54,6 +54,23 @@ vesselness = vesselness3D(map, sigmas, spacing, vTau, brightondark);
 
 figure; imagesc(squeeze(max(vesselness, [], 1))'); colormap parula; colorbar; title('Vesselness probability')
 
+%% Vesselness threshold
+vt = 0.4;
+mask = vesselness >= vt;
+figure; imagesc(squeeze(max(mask, [], 1))'); colormap parula; colorbar; title('masked vesselness')
+
+%% Skeletonize
+minBranchLength = 3; % in voxels
+skel = bwskel(mask, MinBranchLength = minBranchLength); % Skeleton logical map
+
+figure; imagesc(squeeze(max(skel, [], 1))'); colormap parula; colorbar; title('skeleton')
+
+%% Get branch points and a list of vessel centerlines after cutting at those branch points
+bp = bwmorph3(skel, 'branchpoints'); % Branch points logical map
+
+bp_cut = skel; bp_cut(bp) = false;
+
+cc = bwconncomp(bp_cut, 26);
 %% Vesselness filter
 % Parameters tuned on the 11-20-2026 AZ07 dataset (see extractVessels3D.m).
 % 'Threshold' is the main knob: 0.6 finds more vessels, with more false positives.
