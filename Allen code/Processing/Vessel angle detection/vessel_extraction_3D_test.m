@@ -33,7 +33,9 @@ x_mm = x_mm(voxelRange{1});
 y_mm = y_mm(voxelRange{2});
 z_mm = z_mm(voxelRange{3});
 
-%% Extract individual vessels
+voxelSizeMm = abs([median(diff(x_mm)), median(diff(y_mm)), median(diff(z_mm))]); % [x, y, z] voxel size [mm]
+
+%% Define the map/volume to use
 % CBVA is computed above. To run this section on its own, load it (first save it
 % with: save([PDpath, 'PDIA_CBVA.mat'], 'PDIA', 'CBVA'))
 % if ~exist('CBVA', 'var')
@@ -41,9 +43,17 @@ z_mm = z_mm(voxelRange{3});
 % end
 
 map = squeeze(abs(g1_avg(:, :, :, 2)));
-figure; imagesc(squeeze(max(map, [], 1)).'); colormap turbo
+% figure; imagesc(squeeze(max(map, [], 1)).'); colormap gray
 
-voxelSizeMm = abs([median(diff(x_mm)), median(diff(y_mm)), median(diff(z_mm))]); % [x, y, z] voxel size [mm]
+%% Resample to get isotropic voxels
+[voxelSize, vdim] = min(voxelSizeMm);
+rsf = voxelSizeMm ./ voxelSize; % resampling factors
+
+map_rs = imresize3(map, [size(map, 1) * rsf(1), size(map, 2) * rsf(2), size(map, 3) * rsf(3)], 'cubic');
+% figure; imagesc(squeeze(max(map_rs, [], 1)).'); colormap gray
+
+map = map_rs;
+voxelSizeMm = [voxelSize, voxelSize, voxelSize];
 
 %%
 sigmas = [1:5];
@@ -55,7 +65,7 @@ vesselness = vesselness3D(map, sigmas, spacing, vTau, brightondark);
 figure; imagesc(squeeze(max(vesselness, [], 1))'); colormap parula; colorbar; title('Vesselness probability')
 
 %% Vesselness threshold
-vt = 0.4;
+vt = 0.2;
 vesselnessMask = vesselness >= vt;
 figure; imagesc(squeeze(max(vesselnessMask, [], 1))'); colormap parula; colorbar; title('masked vesselness')
 
@@ -75,10 +85,9 @@ cc = bwconncomp(bp_cut, 26); % Get connected components
 
 vs = size(map); % volume size
 
-
 %% Create a radius map
 radiusMap = bwdist(~vesselnessMask, "euclidean");
-figure; imagesc(squeeze(max(radiusMap, [], 1))'); colormap jet;
+figure; imagesc(squeeze(max(radiusMap, [], 1))'); colormap jet; colormap
 % test = radiusMap; test(~skel) = 0;
 
 %% Get "lumen" voxels - TESTING
@@ -115,7 +124,7 @@ lumenIdx = sub2ind(vs, lumenCoords);
 minRad = max(voxelSizeMm) * sqrt(2)/2; % [mm]
 
 % warning("I want to create my own lumen = spheres along the centerline code")
-warning("Likely need to calculate radiusMap from an isotropic map")
+% warning("Likely need to calculate radiusMap from an isotropic map")
 
 vessels = struct();
 numSegments = numel(cc.PixelIdxList);
@@ -141,6 +150,7 @@ for j = 1:numSegments % Go through each segment and add its info to a struct
 end
 
 %%
+% vesselBrowserGUI(vessels, map, 'Coords', {x_mm, y_mm, z_mm})
 vesselBrowserGUI(vessels, map)
 
 %% test to see if my getLumenCoords code is robust enough to get the whole vessel
@@ -151,18 +161,9 @@ end
 figure; imagesc(squeeze(max(lumenMapTest, [], 1))');
 % volumeViewer(lumenMapTest)
 
-%% Vesselness filter
-% Parameters tuned on the 11-20-2026 AZ07 dataset (see extractVessels3D.m).
-% 'Threshold' is the main knob: 0.6 finds more vessels, with more false positives.
-% (Previous call: vesselAngle3D(CBVA, 1:0.5:5, [1 1 1], 0.5, true, 0.01, 1, 3))
-[vessels, ves_info] = extractVessels3D(map, voxelSizeMm, 'LocalNormMm', 1.15, 'Gamma', 1, ...
-    'SigmasMm', 0.075:0.025:0.2, 'Tau', 0.75, 'Threshold', 0.5, ...
-    'MinBranchMm', 0.4, 'MinLengthMm', 0.4, 'MinContrast', 1.2);
-vesselness = ves_info.vesselness;
-vesselMask = ves_info.vesselMask;
-fprintf('%d vessels detected\n', numel(vessels))
-
-figure; imagesc(squeeze(max(vesselness, [], 1))'); colormap parula; colorbar; title('Vesselness probability')
-
-% Browse the vessels in 3D
-vesselBrowserGUI(vessels, map, 'Coords', {x_mm, y_mm, z_mm})
+%% Save the data
+if ~exist('svpath', 'var')
+    svpath = uigetdir(PDpath, 'Select the path to save the segmentation info in');
+    svpath = [svpath, '\'];
+end
+save([svpath, 'vesselSegmentation.mat'], 'map', 'rsf', 'voxelSizeMm', 'vessels', 'radiusMap', 'minBranchLength', 'sigmas', 'vesselness', 'vesselnessMask', 'vt', 'skel')
