@@ -87,9 +87,25 @@ test_voxelInds = cc.PixelIdxList{11};
 [voxelInds_ordered] = orderSegments(test_voxelInds, vs);
 [vx, vy, vz] = ind2sub(vs, voxelInds_ordered);
 % figure; scatter3(vx, vy, vz, linspace(1, 255, length(vx)))
-% coord = [vx, vy, vz];
+centerCoords = [vx, vy, vz]; % matrix of the centerline coordinates
 rads = radiusMap(voxelInds_ordered);
-figure; scatter3(vx, vy, vz, rads .* 100)
+figure; scatter3(vx, vy, vz, rads.^2 .* 100)
+
+
+% Create a search box of candidate voxels to include
+%   Bounds of the box are the extremest values of each segment, extended by the max radius (clipped to volume extents)
+extra = ceil(max(rads)); % extension size [whole voxels]
+lb = max(min(centerCoords, [], 1) - extra, 1);
+ub = min(max(centerCoords, [], 1) + extra, vs);
+[X, Y, Z] = meshgrid(lb(1):ub(1), lb(2):ub(2), lb(3):ub(3));
+X = X(:); Y = Y(:); Z = Z(:);
+gridMask = false([length(X), 1]);
+for j = 1:length(voxelInds_ordered)
+    gridMask = gridMask | ( (X - vx(j)).^2 + (Y - vy(j)).^2 + (Z - vz(j)).^2 <= rads(j)^2 );
+end
+lumenCoords = [X(gridMask), Y(gridMask), Z(gridMask)];
+figure; scatter3(vx, vy, vz, rads.^2 .* 100, 'filled'); hold on; scatter3(lumenCoords(:, 1), lumenCoords(:, 2), lumenCoords(:, 3), 100); hold off
+lumenIdx = sub2ind(vs, lumenCoords);
 
 [lumenIdx, lumenArcMm, distMm] = lumenVoxels([vx, vy, vz], voxelSizeMm, max(voxelSizeMm) * sqrt(2)/2, vs);
 % [lx, ly, lz] = ind2sub(vs, lumenIdx);
@@ -98,7 +114,7 @@ figure; scatter3(vx, vy, vz, rads .* 100)
 %% Create a 'vessels' struct to store all the information
 minRad = max(voxelSizeMm) * sqrt(2)/2; % [mm]
 
-warning("I want to create my own lumen = spheres along the centerline code")
+% warning("I want to create my own lumen = spheres along the centerline code")
 warning("Likely need to calculate radiusMap from an isotropic map")
 
 vessels = struct();
@@ -111,7 +127,10 @@ for j = 1:numSegments % Go through each segment and add its info to a struct
     vessels(j).coordsDim123 = [vx, vy, vz];
     vessels(j).lengthPix = numel(voxelInds_ordered);
 
-    [lumenIdx, lumenArcMm, distMm] = lumenVoxels([vx, vy, vz], voxelSizeMm, movmean(radiusMap(voxelInds_ordered) .* max(voxelSizeMm), 3), vs);
+    % [lumenIdx, lumenArcMm, distMm] = lumenVoxels([vx, vy, vz], voxelSizeMm, movmean(radiusMap(voxelInds_ordered) .* max(voxelSizeMm), 3), vs);
+    
+    [lumenCoords, lumenIdx] = getLumenCoords(voxelInds_ordered, vs, radiusMap(voxelInds_ordered) - 1 + sqrt(2)); % The -1 assumes radiusMap is discretized with a minimum vessel radius of 1. + sqrt(2) is to allow for along-axis corner connectivity.
+
     vessels(j).lumenIdx = lumenIdx;
     % vessels(j).direction = meanDir;
     % vessels(j).azimuthDeg = atan2d(meanDir(2), meanDir(1));
@@ -123,6 +142,14 @@ end
 
 %%
 vesselBrowserGUI(vessels, map)
+
+%% test to see if my getLumenCoords code is robust enough to get the whole vessel
+lumenMapTest = zeros(vs);
+for j = 1:numSegments
+    lumenMapTest(vessels(j).lumenIdx) = 1;
+end
+figure; imagesc(squeeze(max(lumenMapTest, [], 1))');
+% volumeViewer(lumenMapTest)
 
 %% Vesselness filter
 % Parameters tuned on the 11-20-2026 AZ07 dataset (see extractVessels3D.m).
