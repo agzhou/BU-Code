@@ -28,7 +28,8 @@ function h = vesselBrowserGUI(vessels, vol, varargin)
 
     p = inputParser;
     addParameter(p, 'Coords', {});
-    addParameter(p, 'Gamma', 0.4);
+    % addParameter(p, 'Gamma', 0.4);
+    addParameter(p, 'Gamma', 1);
     parse(p, varargin{:});
 
     if isempty(vessels)
@@ -172,7 +173,8 @@ function h = vesselBrowserGUI(vessels, vol, varargin)
         hold(slabAx(q), 'on')
         slabLine(q) = plot(slabAx(q), NaN, NaN, 'c.-', 'LineWidth', 1.2, 'MarkerSize', 7);
         axis(slabAx(q), 'image')
-        colormap(slabAx(q), hot)
+        % colormap(slabAx(q), hot)
+        colormap(slabAx(q), gray)
         xlabel(slabAx(q), axisNames{hd}); ylabel(slabAx(q), axisNames{vd})
     end
 

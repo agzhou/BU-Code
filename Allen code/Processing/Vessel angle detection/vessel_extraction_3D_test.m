@@ -44,8 +44,10 @@ voxelSizeMm = abs([median(diff(x_mm)), median(diff(y_mm)), median(diff(z_mm))]);
 
 map = squeeze(abs(g1_avg(:, :, :, 2)));
 % figure; imagesc(squeeze(max(map, [], 1)).'); colormap gray
+orig_vs = size(map); % Volume size [voxels] before resampling
 
 %% Resample to get isotropic voxels
+orig_voxelSizeMm = voxelSizeMm;
 [voxelSize, vdim] = min(voxelSizeMm);
 rsf = voxelSizeMm ./ voxelSize; % resampling factors
 
@@ -87,7 +89,7 @@ vs = size(map); % volume size
 
 %% Create a radius map
 radiusMap = bwdist(~vesselnessMask, "euclidean");
-figure; imagesc(squeeze(max(radiusMap, [], 1))'); colormap jet; colormap
+figure; imagesc(squeeze(max(radiusMap, [], 1))'); colormap jet; colormap; title('Vessel radius map')
 % test = radiusMap; test(~skel) = 0;
 
 %% Get "lumen" voxels - TESTING
@@ -139,7 +141,8 @@ for j = 1:numSegments % Go through each segment and add its info to a struct
     % [lumenIdx, lumenArcMm, distMm] = lumenVoxels([vx, vy, vz], voxelSizeMm, movmean(radiusMap(voxelInds_ordered) .* max(voxelSizeMm), 3), vs);
     
     [lumenCoords, lumenIdx] = getLumenCoords(voxelInds_ordered, vs, radiusMap(voxelInds_ordered) - 1 + sqrt(2)); % The -1 assumes radiusMap is discretized with a minimum vessel radius of 1. + sqrt(2) is to allow for along-axis corner connectivity.
-
+    
+    vessels(j).lumenCoords = lumenCoords;
     vessels(j).lumenIdx = lumenIdx;
     % vessels(j).direction = meanDir;
     % vessels(j).azimuthDeg = atan2d(meanDir(2), meanDir(1));
@@ -167,3 +170,51 @@ if ~exist('svpath', 'var')
     svpath = [svpath, '\'];
 end
 save([svpath, 'vesselSegmentation.mat'], 'map', 'rsf', 'voxelSizeMm', 'vessels', 'radiusMap', 'minBranchLength', 'sigmas', 'vesselness', 'vesselnessMask', 'vt', 'skel')
+
+%% Test: average g1 inside the segmented vessel lumens
+if length(size(g1)) > 4 % Take out one chunk's g1 from a long ensemble block, if needed
+        g1_test = g1(:, :, :, :, 1);
+else
+    g1_test = g1;
+end
+
+warning('Hacking the g1 test a bit to avoid converting back to original coords...')
+nTau = size(g1, 4);
+g1_test_rs = zeros([vs, nTau]);
+for tau = 1:nTau
+    g1_test_rs(:, :, :, tau) = imresize3(g1_test(:, :, :, tau), [orig_vs(1) * rsf(1), orig_vs(2) * rsf(2), orig_vs(3) * rsf(3)], 'cubic');
+end
+
+test = vessels;
+for j = 1:numSegments
+    % test(j).g1 = mean( g1_test_rs(vessels(j).lumenCoords(:, 1), vessels(j).lumenCoords(:, 2), vessels(j).lumenCoords(:, 3), :), [1, 2, 3]);
+end
+
+    % test(j).g1 = mean( g1_test_rs(vessels(j).lumenCoords(:, 1), vessels(j).lumenCoords(:, 2), vessels(j).lumenCoords(:, 3), :), [1, 2, 3]);
+    % temp = zeros(nTau, 1);
+for tau = 1:nTau
+    disp(tau)
+    tempg1attau = squeeze(g1_test_rs(:, :, :, tau));
+    for j = 1:numSegments
+        if j == 1
+            test(j).g1 = zeros(nTau, 1);
+        end
+        test(j).g1(tau) = mean(tempg1attau (vessels(j).lumenIdx));
+    end
+end
+
+figure; hold on
+% for j = 1:numSegments
+for j = 20:30
+    plot(test(j).g1(2:end))
+end
+xlim([-1, 1]); ylim([-1, 1]); axis square
+hold off
+
+figure; hold on
+% for j = 1:numSegments
+for j = 20:30
+    plot(abs(test(j).g1(2:end)))
+end
+% xlim([-1, 1]); ylim([-1, 1]); axis square
+hold off
