@@ -74,18 +74,33 @@ bp_cut = skel; bp_cut(bp) = false;
 cc = bwconncomp(bp_cut, 26); % Get connected components
 
 vs = size(map); % volume size
-% TESTING
-% test_voxelInds = cc.PixelIdxList{1};
-% [voxelInds_ordered] = orderSegments(test_voxelInds, vs);
-% [vx, vy, vz] = ind2sub(vs, voxelInds_ordered);
-% figure; scatter3(vx, vy, vz, linspace(1, 255, length(vx)))
+
 
 %% Create a radius map
 radiusMap = bwdist(~vesselnessMask, "euclidean");
 figure; imagesc(squeeze(max(radiusMap, [], 1))'); colormap jet;
 % test = radiusMap; test(~skel) = 0;
 
+%% Get "lumen" voxels - TESTING
+% TESTING
+test_voxelInds = cc.PixelIdxList{11};
+[voxelInds_ordered] = orderSegments(test_voxelInds, vs);
+[vx, vy, vz] = ind2sub(vs, voxelInds_ordered);
+% figure; scatter3(vx, vy, vz, linspace(1, 255, length(vx)))
+% coord = [vx, vy, vz];
+rads = radiusMap(voxelInds_ordered);
+figure; scatter3(vx, vy, vz, rads .* 100)
+
+[lumenIdx, lumenArcMm, distMm] = lumenVoxels([vx, vy, vz], voxelSizeMm, max(voxelSizeMm) * sqrt(2)/2, vs);
+% [lx, ly, lz] = ind2sub(vs, lumenIdx);
+% figure; scatter3(lx, ly, lz, 100)
+
 %% Create a 'vessels' struct to store all the information
+minRad = max(voxelSizeMm) * sqrt(2)/2; % [mm]
+
+warning("I want to create my own lumen = spheres along the centerline code")
+warning("Likely need to calculate radiusMap from an isotropic map")
+
 vessels = struct();
 numSegments = numel(cc.PixelIdxList);
 for j = 1:numSegments % Go through each segment and add its info to a struct
@@ -95,6 +110,9 @@ for j = 1:numSegments % Go through each segment and add its info to a struct
     vessels(j).PixelIdxList = voxelInds_ordered;
     vessels(j).coordsDim123 = [vx, vy, vz];
     vessels(j).lengthPix = numel(voxelInds_ordered);
+
+    [lumenIdx, lumenArcMm, distMm] = lumenVoxels([vx, vy, vz], voxelSizeMm, movmean(radiusMap(voxelInds_ordered) .* max(voxelSizeMm), 3), vs);
+    vessels(j).lumenIdx = lumenIdx;
     % vessels(j).direction = meanDir;
     % vessels(j).azimuthDeg = atan2d(meanDir(2), meanDir(1));
     % vessels(j).elevationDeg = asind(max(min(meanDir(3), 1), -1));
@@ -105,6 +123,7 @@ end
 
 %%
 vesselBrowserGUI(vessels, map)
+
 %% Vesselness filter
 % Parameters tuned on the 11-20-2026 AZ07 dataset (see extractVessels3D.m).
 % 'Threshold' is the main knob: 0.6 finds more vessels, with more false positives.

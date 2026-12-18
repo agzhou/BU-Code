@@ -51,7 +51,8 @@
 %   info: struct with vesselness, vesselMask, brainMask (original grid) and
 %     the parameters used
 %
-% Requires vesselnessAngle3D.m (and eig3volume mex) and Image Processing Toolbox
+% Requires vesselnessAngle3D.m (and eig3volume mex), lumenVoxels.m and Image
+% Processing Toolbox
 %
 % Example:
 %   vessels = extractVessels3D(CBVA, [0.11, 0.11, 0.0493]);
@@ -160,7 +161,7 @@ function [vessels, info] = extractVessels3D(I, voxelSizeMm, varargin)
         pix = sub2ind(n, c(:, 1), c(:, 2), c(:, 3));
         [pix, first] = unique(pix, 'stable');
 
-        [lumenIdx, lumenArcMm] = lumenVoxels(pathVox, arcMm, voxelSizeMm, max(radiusMm, 0.08), n);
+        [lumenIdx, lumenArcMm] = lumenVoxels(pathVox, voxelSizeMm, max(radiusMm, 0.08), n, arcMm);
 
         e = numel(vessels) + 1;
         vessels(e).PixelIdxList = pix;
@@ -239,22 +240,6 @@ function path = orderPath(idx, sz)
     if X(e1, 3) < X(e2, 3)
         path = flipud(path);
     end
-end
-
-% Original-grid voxels within radius of the centerline, and where along it
-function [lumenIdx, lumenArcMm] = lumenVoxels(pathVox, arcMm, voxelSizeMm, radiusMm, n)
-    % Densify the centerline so the nearest-point search is fine enough
-    t = linspace(0, arcMm(end), max(2, ceil(arcMm(end)/0.02))).';
-    P = interp1(arcMm, pathVox, t);
-    pad = ceil(radiusMm ./ voxelSizeMm);
-    lo = max(floor(min(P, [], 1)) - pad, 1);
-    hi = min(ceil(max(P, [], 1)) + pad, n);
-    [g1, g2, g3] = ndgrid(lo(1):hi(1), lo(2):hi(2), lo(3):hi(3));
-    Q = [g1(:), g2(:), g3(:)];
-    [dist, nearest] = pdist2(P .* voxelSizeMm, Q .* voxelSizeMm, 'euclidean', 'Smallest', 1);
-    in = dist(:) <= radiusMm;
-    lumenIdx = sub2ind(n, Q(in, 1), Q(in, 2), Q(in, 3));
-    lumenArcMm = t(nearest(in));
 end
 
 function s = emptyVessels()
