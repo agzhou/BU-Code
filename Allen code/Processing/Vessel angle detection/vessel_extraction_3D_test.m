@@ -56,21 +56,55 @@ figure; imagesc(squeeze(max(vesselness, [], 1))'); colormap parula; colorbar; ti
 
 %% Vesselness threshold
 vt = 0.4;
-mask = vesselness >= vt;
-figure; imagesc(squeeze(max(mask, [], 1))'); colormap parula; colorbar; title('masked vesselness')
+vesselnessMask = vesselness >= vt;
+figure; imagesc(squeeze(max(vesselnessMask, [], 1))'); colormap parula; colorbar; title('masked vesselness')
 
 %% Skeletonize
 minBranchLength = 3; % in voxels
-skel = bwskel(mask, MinBranchLength = minBranchLength); % Skeleton logical map
+skel = bwskel(vesselnessMask, MinBranchLength = minBranchLength); % Skeleton logical map
 
 figure; imagesc(squeeze(max(skel, [], 1))'); colormap parula; colorbar; title('skeleton')
 
 %% Get branch points and a list of vessel centerlines after cutting at those branch points
 bp = bwmorph3(skel, 'branchpoints'); % Branch points logical map
+bep = bwmorph3(skel, 'endpoints'); % Branch end points logical map
 
 bp_cut = skel; bp_cut(bp) = false;
 
-cc = bwconncomp(bp_cut, 26);
+cc = bwconncomp(bp_cut, 26); % Get connected components
+
+vs = size(map); % volume size
+% TESTING
+% test_voxelInds = cc.PixelIdxList{1};
+% [voxelInds_ordered] = orderSegments(test_voxelInds, vs);
+% [vx, vy, vz] = ind2sub(vs, voxelInds_ordered);
+% figure; scatter3(vx, vy, vz, linspace(1, 255, length(vx)))
+
+%% Create a radius map
+radiusMap = bwdist(~vesselnessMask, "euclidean");
+figure; imagesc(squeeze(max(radiusMap, [], 1))'); colormap jet;
+% test = radiusMap; test(~skel) = 0;
+
+%% Create a 'vessels' struct to store all the information
+vessels = struct();
+numSegments = numel(cc.PixelIdxList);
+for j = 1:numSegments % Go through each segment and add its info to a struct
+    [voxelInds_ordered] = orderSegments(cc.PixelIdxList{j}, vs);
+    [vx, vy, vz] = ind2sub(vs, voxelInds_ordered);
+
+    vessels(j).PixelIdxList = voxelInds_ordered;
+    vessels(j).coordsDim123 = [vx, vy, vz];
+    vessels(j).lengthPix = numel(voxelInds_ordered);
+    % vessels(j).direction = meanDir;
+    % vessels(j).azimuthDeg = atan2d(meanDir(2), meanDir(1));
+    % vessels(j).elevationDeg = asind(max(min(meanDir(3), 1), -1));
+    % vessels(j).straightness = D(1) - D(2);
+    vessels(j).meanVesselness = double(mean(vesselness(voxelInds_ordered)));
+    % vessels(j).pathVox = pathVox;
+end
+
+%%
+vesselBrowserGUI(vessels, map)
 %% Vesselness filter
 % Parameters tuned on the 11-20-2026 AZ07 dataset (see extractVessels3D.m).
 % 'Threshold' is the main knob: 0.6 finds more vessels, with more false positives.
